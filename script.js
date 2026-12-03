@@ -48,6 +48,7 @@ const moduleScale = document.getElementById('moduleScale');
 const moduleScaleVal = document.getElementById('moduleScaleVal');
 const errorMessage = document.getElementById('errorMessage');
 const charCount = document.getElementById('charCount');
+const byteLimit = document.getElementById('byteLimit');
 const statusCard = document.getElementById('statusCard');
 const statusText = document.getElementById('statusText');
 const statusSubtext = document.getElementById('statusSubtext');
@@ -74,7 +75,6 @@ const brandingSummary = document.getElementById('brandingSummary');
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
 const MAX_IMAGE_DIMENSION = 4096; // px
 const MAX_IMAGE_PIXELS = 8_000_000;
-const MAX_QR_TEXT_LENGTH = 4296;
 const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 const HISTORY_KEY = 'qr-maker-export-history';
 const SETTINGS_KEY = 'qr-maker-settings-v2';
@@ -165,11 +165,12 @@ function setStatus(state, title, detail) {
 
 // --- Input Sanitization ---
 
-function sanitizeInput(text) {
-    if (text.length > MAX_QR_TEXT_LENGTH) {
-        return text.substring(0, MAX_QR_TEXT_LENGTH);
+function validateLinkScheme(text) {
+    // URL parsers ignore embedded tabs/newlines and leading C0 controls.
+    const url = text.replace(/[\t\n\r]/g, '').replace(/^[\u0000-\u0020]+/, '');
+    if (/^(?:javascript|vbscript|data):/i.test(url)) {
+        throw new PayloadError('Ungeeigneter Link', 'Gib eine URL ohne aktives Link-Schema ein.');
     }
-    return text;
 }
 
 function escapeWifiField(value) {
@@ -183,7 +184,7 @@ function escapeWifiField(value) {
 function escapeVCardField(value) {
     return value
         .replace(/\\/g, '\\\\')
-        .replace(/\n/g, '\\n')
+        .replace(/\r\n|[\r\n]/g, '\\n')
         .replace(/;/g, '\\;')
         .replace(/,/g, '\\,');
 }
@@ -194,6 +195,7 @@ function normalizePaypalHandle(value) {
 
 function escapeXml(value) {
     return String(value)
+        .replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, '\ufffd')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
@@ -206,6 +208,9 @@ function escapeXml(value) {
 function validateImageFile(file) {
     if (!file) {
         return { valid: false, error: 'Keine Datei ausgewaehlt.' };
+    }
+    if (file.size === 0) {
+        return { valid: false, error: 'Die Logo-Datei ist leer.' };
     }
     if (file.size > MAX_FILE_SIZE) {
         const sizeMB = (file.size / (1024 * 1024)).toFixed(1);
@@ -248,6 +253,9 @@ function logoDimensions(buffer, mime) {
                 validateImageDimensions(w, h);
                 offset += 10 + tableBytes(bytes[offset + 8]);
                 frames++;
+                if (frames * width * height > 32_000_000) {
+                    throw new Error('Das animierte GIF-Logo ist zu gross.');
+                }
             } else if (block === 0x21) {
                 offset++;
             } else {
@@ -348,7 +356,7 @@ async function changeLogo(file) {
         if (logoLoad === load) {
             logoLoad = null;
             updateLogoState();
-            scheduleRender();
+            scheduleRender({ preserveError: true });
         }
     }
 }
@@ -450,13 +458,14 @@ function initTabs() {
 // Builders return { payload, hint } - hint describes missing input (live mode, no error banner).
 
 function getLinkInput() {
-    const text = sanitizeInput(qrText.value.trim());
+    const text = qrText.value.trim();
     if (!text) return { payload: null, hint: 'Gib eine URL oder einen Text ein.' };
+    validateLinkScheme(text);
     return { payload: text };
 }
 
 function getTextInput() {
-    const text = sanitizeInput(plainText.value.trim());
+    const text = plainText.value.trim();
     if (!text) return { payload: null, hint: 'Gib einen Text ein.' };
     return { payload: text };
 }
@@ -501,6 +510,8 @@ function getVCardInput() {
     if (!fullName && !vcardPhone.value.trim() && !vcardEmail.value.trim()) {
         return { payload: null, hint: 'Gib mindestens Name, Telefon oder E-Mail ein.' };
     }
+    const url = vcardUrl.value.trim();
+    validateLinkScheme(url);
     const payload = [
         'BEGIN:VCARD',
         'VERSION:3.0',
@@ -509,7 +520,7 @@ function getVCardInput() {
         vcardOrg.value.trim() ? `ORG:${escapeVCardField(vcardOrg.value.trim())}` : '',
         vcardPhone.value.trim() ? `TEL:${escapeVCardField(vcardPhone.value.trim())}` : '',
         vcardEmail.value.trim() ? `EMAIL:${escapeVCardField(vcardEmail.value.trim())}` : '',
-        vcardUrl.value.trim() ? `URL:${escapeVCardField(vcardUrl.value.trim())}` : '',
+        url ? `URL:${escapeVCardField(url)}` : '',
         'END:VCARD'
     ].filter(Boolean).join('\n');
     return { payload };
@@ -523,7 +534,7 @@ function getPaypalInput() {
 }
 
 function getCustomInput() {
-    const text = sanitizeInput(customPayload.value.trim());
+    const text = customPayload.value.trim();
     if (!text) return { payload: null, hint: 'Gib einen eigenen QR-Inhalt ein.' };
     return { payload: text };
 }
@@ -543,7 +554,21 @@ function getInputResult() {
 
 // --- QR Code Rendering ---
 
+// Version 40, one byte-mode segment, excluding the QR framing bits.
+const QR_MAX_BYTES = { L: 2953, M: 2331, Q: 1663, H: 1273 };
+const utf8 = new TextEncoder();
+class PayloadError extends Error {
+    constructor(title, detail) {
+        super(detail);
+        this.title = title;
+    }
+}
+
 function createQRMatrix(text, ecc) {
+    const limit = QR_MAX_BYTES[ecc];
+    if (text.length > limit || utf8.encode(text).length > limit) {
+        throw new PayloadError('Zu viele Daten', `Maximum bei Fehlerkorrektur ${ecc}: ${limit} UTF-8-Bytes.`);
+    }
     qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
     const qr = qrcode(0, ecc);
     qr.addData(text);
@@ -573,7 +598,7 @@ function getRenderOptions() {
         logoSize: parseInt(logoSize.value, 10) / 100,
         logoSrc: uploadedLogo ? uploadedLogo.src : null,
         useBadge: useBadge.checked,
-        badgeText: sanitizeInput(badgeText.value.trim()).slice(0, 6) || 'QR'
+        badgeText: Array.from(badgeText.value.trim()).slice(0, 6).join('') || 'QR'
     };
 }
 
@@ -1067,7 +1092,7 @@ function runScanCheck(payload, options, ecc) {
         }
     }
 
-    if (payload.length > 1000) {
+    if (utf8.encode(payload).length > 1000) {
         warnings.push('Sehr viele Daten - der Code wird feinteilig und braucht eine groessere Darstellung.');
     }
 
@@ -1120,7 +1145,6 @@ function renderPreview() {
         lastPayload = result.payload;
         lastOptions = options;
         setExportEnabled(!logoLoad);
-        clearError();
 
         if (warnings.length) {
             setStatus('warn', 'Eingeschraenkt scanbar', warnings[0]);
@@ -1129,11 +1153,17 @@ function renderPreview() {
         }
     } catch (err) {
         renderGhostPreview();
-        setStatus('warn', 'Zu viele Daten', 'Der Inhalt ist zu lang fuer einen QR-Code - kuerze den Text.');
+        if (err instanceof PayloadError) {
+            setStatus('warn', err.title, err.message);
+        } else {
+            setStatus('warn', 'Vorschau nicht verfuegbar', 'Pruefe den Inhalt und versuche es erneut.');
+        }
     }
 }
 
-function scheduleRender() {
+function scheduleRender({ preserveError = false } = {}) {
+    if (!preserveError) clearError();
+    updateCharacterCount();
     setExportEnabled(false);
     window.clearTimeout(renderTimer);
     renderTimer = window.setTimeout(() => {
@@ -1549,11 +1579,11 @@ function resetApp() {
 // --- Event Listeners ---
 
 function updateCharacterCount() {
-    charCount.textContent = String(qrText.value.length);
+    charCount.textContent = String(utf8.encode(qrText.value.trim()).length);
+    byteLimit.textContent = String(QR_MAX_BYTES[effectiveEcc()]);
 }
 
 qrText.addEventListener('input', () => {
-    updateCharacterCount();
     updateTypeSuggestion();
     scheduleRender();
 });

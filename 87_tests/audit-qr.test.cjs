@@ -11,7 +11,8 @@ const lib = fs.readFileSync(path.join(__dirname, '../vendor/qrcode.min.js'), 'ut
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
 
 const encoder = vm.createContext({ TextEncoder });
-vm.runInContext(lib + '\n' + section('function createQRMatrix', 'function effectiveEcc'), encoder);
+vm.runInContext(lib + '\n' + section('const QR_MAX_BYTES', 'function effectiveEcc'), encoder);
+const PayloadError = vm.runInContext('PayloadError', encoder);
 const matrix = value => {
     const qr = encoder.createQRMatrix(value, 'M');
     return Array.from({ length: qr.getModuleCount() }, (_, y) =>
@@ -23,6 +24,43 @@ test('QR encodes distinct Unicode and ASCII as their original UTF-8 bytes', () =
     for (const value of ['ASCII', 'Wörthersee', 'Ł', '日本', '🙂']) {
         assert.deepEqual(Array.from(encoder.qrcode.stringToBytes(value)), [...new TextEncoder().encode(value)]);
     }
+});
+
+test('all ECC levels accept the exact QR byte limit and reject one additional byte', () => {
+    for (const [ecc, limit] of Object.entries({ L: 2953, M: 2331, Q: 1663, H: 1273 })) {
+        const content = '🙂'.repeat(Math.floor(limit / 4)) + 'a'.repeat(limit % 4);
+        assert.equal(encoder.createQRMatrix(content, ecc).getModuleCount(), 177);
+        assert.throws(() => encoder.createQRMatrix(content + 'a', ecc), {
+            message: new RegExp(`\\b${limit} UTF-8-Bytes`),
+        });
+    }
+});
+
+test('typed links reject active schemes while text mode preserves literal content', () => {
+    vm.runInContext(section('function validateLinkScheme', '// --- File Upload Validation ---') +
+        section('function getLinkInput', '// --- QR Code Rendering ---'), encoder);
+    for (const value of ['javascript:', '\u0001JaVa\tScRiPt:', 'vbscript:', 'data:']) {
+        encoder.qrText = { value };
+        encoder.plainText = { value };
+        assert.throws(() => encoder.getLinkInput(), PayloadError);
+        assert.equal(encoder.getTextInput().payload, value);
+    }
+    encoder.qrText.value = 'https://example.test/Österreich';
+    assert.equal(encoder.getLinkInput().payload, encoder.qrText.value);
+    assert.equal(encoder.escapeVCardField('line\r\nsecond\rlast'), 'line\\nsecond\\nlast');
+});
+
+test('SVG serializes only the QR grid and escaped badge text', () => {
+    vm.runInContext(section('function escapeXml', '// --- File Upload Validation ---') +
+        section('function getCenterClearRect', 'function drawModule(') +
+        section('function trimNumber', 'function hexToRgb'), encoder);
+    const qr = encoder.createQRMatrix('javascript:synthetic-marker', 'M');
+    const svg = encoder.buildSvg(qr, {
+        outputSize: 512, quietZone: 4, fgColor: '#111827', bgColor: '#ffffff',
+        moduleScale: 1, useBadge: true, badgeText: '<&"\u0001🙂', logoSize: 0.2,
+    });
+    assert.match(svg, /&lt;&amp;&quot;�🙂<\/text>/u);
+    assert.doesNotMatch(svg, /synthetic-marker|<a[\s>]|href=|\u0001/);
 });
 
 test('an independent offline scanner reads the generated UTF-8 symbol', t => {
@@ -55,7 +93,8 @@ test('pending and failed renders cannot export a previous snapshot', () => {
         getInputResult: () => input, getRenderOptions: () => ({}), effectiveEcc: () => 'M',
         createQRMatrix: () => { if (input.payload === 'bad') throw Error('encode'); return {}; },
         renderToCanvas: () => ({ canvas: {} }), qrcodeDiv: { appendChild() {} },
-        clearError() {}, runScanCheck: () => [], setStatus() {}, setExportEnabled: value => enabled.push(value),
+        PayloadError, clearError() {}, updateCharacterCount() {},
+        runScanCheck: () => [], setStatus() {}, setExportEnabled: value => enabled.push(value),
         window: { clearTimeout() {}, setTimeout: fn => { pending = fn; } }, saveSettings() {}, renderGhostPreview() {},
     });
     vm.runInContext(section('function renderPreview()', '// --- Style Presets ---'), sandbox);
@@ -86,6 +125,30 @@ function pngHeader(width, height) {
     bytes.writeUInt32BE(height, 20);
     return Uint8Array.from(bytes).buffer;
 }
+
+test('logo validation enforces raw upload size, allowed MIME and total GIF canvas pixels', () => {
+    const sandbox = vm.createContext({
+        MAX_FILE_SIZE: 5 * 1024 * 1024, MAX_IMAGE_DIMENSION: 4096, MAX_IMAGE_PIXELS: 8_000_000,
+        ALLOWED_IMAGE_TYPES: ['image/gif', 'image/png'],
+    });
+    vm.runInContext(section('function validateImageFile(', 'function stopLogoLoad('), sandbox);
+    const file = (size, type = 'image/gif') => ({ size, type });
+    assert.equal(sandbox.validateImageFile(file(0)).valid, false);
+    assert.equal(sandbox.validateImageFile(file(5 * 1024 * 1024)).valid, true);
+    assert.equal(sandbox.validateImageFile(file(5 * 1024 * 1024 + 1)).valid, false);
+    assert.equal(sandbox.validateImageFile(file(128, 'image/svg+xml')).valid, false);
+    const gif = count => {
+        const header = Buffer.alloc(13);
+        header.write('GIF89a');
+        header.writeUInt16LE(4000, 6);
+        header.writeUInt16LE(2000, 8);
+        const frame = Buffer.from([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0]);
+        return Uint8Array.from(Buffer.concat([header, ...Array(count).fill(frame), Buffer.from([0x3b])])).buffer;
+    };
+    assert.deepEqual(Array.from(sandbox.logoDimensions(gif(4), 'image/gif')), [4000, 2000]);
+    assert.throws(() => sandbox.logoDimensions(gif(5), 'image/gif'), /animierte GIF-Logo/);
+    assert.throws(() => sandbox.logoDimensions(gif(1), 'image/png'), /Bildkopf/);
+});
 
 test('logo uploads cancel old readers and ignore older decodes and removals', async () => {
     const reads = [], decodes = [], errors = [];
