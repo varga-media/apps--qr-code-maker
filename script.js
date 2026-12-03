@@ -73,6 +73,7 @@ const brandingSummary = document.getElementById('brandingSummary');
 // Constants
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
 const MAX_IMAGE_DIMENSION = 4096; // px
+const MAX_IMAGE_PIXELS = 8_000_000;
 const MAX_QR_TEXT_LENGTH = 4296;
 const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 const HISTORY_KEY = 'qr-maker-export-history';
@@ -132,6 +133,7 @@ let currentTab = 'link';
 let currentPreset = 'orchid';
 let colorMode = 'gradient';
 let uploadedLogo = null;
+let logoLoad = null;
 let selectedFormat = 'png';
 let lastPayload = '';
 let lastQr = null;
@@ -215,14 +217,140 @@ function validateImageFile(file) {
     return { valid: true, error: null };
 }
 
-function validateImageDimensions(img) {
-    if (img.width > MAX_IMAGE_DIMENSION || img.height > MAX_IMAGE_DIMENSION) {
-        return {
-            valid: false,
-            error: `Bild zu gross (${img.width}x${img.height}px). Maximum: ${MAX_IMAGE_DIMENSION}x${MAX_IMAGE_DIMENSION}px.`
-        };
+function validateImageDimensions(width, height) {
+    if (!width || !height || width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION
+        || width * height > MAX_IMAGE_PIXELS) {
+        throw new Error('Logo zu gross oder ungueltig: maximal 4096 Pixel je Kante und 8 Millionen Pixel insgesamt.');
     }
-    return { valid: true, error: null };
+}
+
+function logoDimensions(buffer, mime) {
+    const bytes = new Uint8Array(buffer);
+    const view = new DataView(buffer);
+    const text = (offset, length) => String.fromCharCode(...bytes.subarray(offset, offset + length));
+    if (mime === 'image/png' && bytes.length >= 33 &&
+        view.getUint32(0) === 0x89504e47 && view.getUint32(4) === 0x0d0a1a0a &&
+        view.getUint32(8) === 13 && text(12, 4) === 'IHDR') {
+        return [view.getUint32(16), view.getUint32(20)];
+    }
+    if (mime === 'image/gif' && bytes.length >= 13 && ['GIF87a', 'GIF89a'].includes(text(0, 6))) {
+        const width = view.getUint16(6, true), height = view.getUint16(8, true);
+        validateImageDimensions(width, height);
+        // GIF frames have their own dimensions. Check them before the browser decodes pixels.
+        const tableBytes = packed => packed & 128 ? 3 * (2 << (packed & 7)) : 0;
+        let offset = 13 + tableBytes(bytes[10]), frames = 0;
+        while (offset < bytes.length) {
+            const block = bytes[offset++];
+            if (block === 0x3b && frames) return [width, height];
+            if (block === 0x2c && offset + 10 <= bytes.length) {
+                const w = view.getUint16(offset + 4, true), h = view.getUint16(offset + 6, true);
+                if (w + view.getUint16(offset, true) > width || h + view.getUint16(offset + 2, true) > height) break;
+                validateImageDimensions(w, h);
+                offset += 10 + tableBytes(bytes[offset + 8]);
+                frames++;
+            } else if (block === 0x21) {
+                offset++;
+            } else {
+                break;
+            }
+            while (offset < bytes.length && bytes[offset]) offset += 1 + bytes[offset];
+            offset++;
+        }
+    }
+    if (mime === 'image/jpeg' && bytes[0] === 255 && bytes[1] === 216) {
+        let offset = 2;
+        while (offset + 3 < bytes.length && bytes[offset++] === 255) {
+            while (bytes[offset] === 255) offset++;
+            const marker = bytes[offset++];
+            if (marker === 0xda || marker === 0xd9 || offset + 2 > bytes.length) break;
+            const size = view.getUint16(offset);
+            if (size < 2 || offset + size > bytes.length) break;
+            if ([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker) && size >= 8) {
+                return [view.getUint16(offset + 5), view.getUint16(offset + 3)];
+            }
+            offset += size;
+        }
+    }
+    if (mime === 'image/webp' && bytes.length >= 25 && text(0, 4) === 'RIFF' &&
+        text(8, 4) === 'WEBP' && view.getUint32(4, true) + 8 === bytes.length) {
+        const kind = text(12, 4), size = view.getUint32(16, true);
+        const u24 = offset => bytes[offset] + bytes[offset + 1] * 256 + bytes[offset + 2] * 65536;
+        if (size + 20 <= bytes.length) {
+            if (kind === 'VP8X' && size === 10) return [u24(24) + 1, u24(27) + 1];
+            if (kind === 'VP8 ' && size >= 10 && text(23, 3) === '\x9d\x01*') {
+                return [view.getUint16(26, true) & 16383, view.getUint16(28, true) & 16383];
+            }
+            if (kind === 'VP8L' && size >= 5 && bytes[20] === 47) {
+                const packed = view.getUint32(21, true);
+                return [(packed & 16383) + 1, ((packed >>> 14) & 16383) + 1];
+            }
+        }
+    }
+    throw new Error('Dateityp und Bildkopf sind ungueltig oder passen nicht zusammen.');
+}
+
+function stopLogoLoad() {
+    logoLoad?.abort();
+    logoLoad = null;
+}
+
+function readLogoFile(file, method, signal) {
+    signal.throwIfAborted();
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        const abort = () => reader.abort();
+        signal.addEventListener('abort', abort, { once: true });
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('Fehler beim Lesen der Datei.'));
+        reader.onabort = () => reject(signal.reason);
+        reader.onloadend = () => signal.removeEventListener('abort', abort);
+        reader[method](file);
+    });
+}
+
+async function changeLogo(file) {
+    stopLogoLoad();
+    const load = file ? new AbortController() : null;
+    logoLoad = load;
+    uploadedLogo = null;
+    logoName.textContent = 'Kein Logo ausgewaehlt';
+    updateLogoState();
+    scheduleRender();
+    if (!load) return;
+    const { signal } = load;
+    try {
+        const validation = validateImageFile(file);
+        if (!validation.valid) throw new Error(validation.error);
+        const buffer = await readLogoFile(file, 'readAsArrayBuffer', signal);
+        validateImageDimensions(...logoDimensions(buffer, file.type));
+        const source = await readLogoFile(file, 'readAsDataURL', signal);
+        signal.throwIfAborted();
+        const image = new Image();
+        const abort = () => image.removeAttribute('src');
+        signal.addEventListener('abort', abort, { once: true });
+        try {
+            image.src = source;
+            await image.decode();
+        } finally {
+            signal.removeEventListener('abort', abort);
+        }
+        signal.throwIfAborted();
+        validateImageDimensions(image.naturalWidth, image.naturalHeight);
+        uploadedLogo = image;
+        logoName.textContent = file.name;
+        clearError();
+    } catch (error) {
+        if (signal.aborted) return;
+        logoInput.value = '';
+        showError(error instanceof Error && error.name === 'Error' ? error.message :
+            'Fehler beim Laden des Bildes. Datei ist moeglicherweise beschaedigt.');
+    } finally {
+        if (logoLoad === load) {
+            logoLoad = null;
+            updateLogoState();
+            scheduleRender();
+        }
+    }
 }
 
 // --- Content Type Selection (chips + more menu) ---
@@ -979,7 +1107,7 @@ function renderPreview() {
         lastQr = qr;
         lastPayload = result.payload;
         lastOptions = options;
-        setExportEnabled(true);
+        setExportEnabled(!logoLoad);
         clearError();
 
         if (warnings.length) {
@@ -1267,14 +1395,21 @@ function setSelectedFormat(format) {
 
 function getHistory() {
     try {
-        return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+        const items = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+        if (!Array.isArray(items)) return [];
+        return items.slice(0, 8).filter(entry => entry && typeof entry.type === 'string' &&
+            typeof entry.time === 'string' && ['png', 'svg', 'pdf', 'eps', 'share'].includes(entry.format));
     } catch (err) {
         return [];
     }
 }
 
 function saveHistory(items) {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(items.slice(0, 8)));
+    try {
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(items.slice(0, 8)));
+    } catch {
+        // History is optional when storage is disabled or full.
+    }
 }
 
 function renderHistory() {
@@ -1333,6 +1468,8 @@ function captureSnapshot() {
 }
 
 function restoreSnapshot(snap) {
+    stopLogoLoad();
+    logoInput.value = '';
     snap.fields.forEach((f, i) => { f.value = snap.values[i]; });
     [wifiHidden.checked, logoEnabled.checked, useBadge.checked] = snap.checks;
     uploadedLogo = snap.logo;
@@ -1360,6 +1497,7 @@ function showUndoToast() {
 }
 
 function resetApp() {
+    stopLogoLoad();
     undoSnapshot = captureSnapshot();
     lastPayload = '';
     lastQr = null;
@@ -1494,6 +1632,10 @@ useBadge.addEventListener('change', () => {
 badgeText.addEventListener('input', updateBrandingSummary);
 
 logoEnabled.addEventListener('change', () => {
+    if (!logoEnabled.checked && logoLoad) {
+        stopLogoLoad();
+        logoInput.value = '';
+    }
     updateLogoState();
     scheduleRender();
 });
@@ -1524,71 +1666,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 
-// Logo Upload with Validation
-logoInput.addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (!file) {
-        uploadedLogo = null;
-        logoName.textContent = 'Kein Logo ausgewaehlt';
-        updateBrandingSummary();
-        scheduleRender();
-        return;
-    }
-
-    const validation = validateImageFile(file);
-    if (!validation.valid) {
-        showError(validation.error);
-        logoInput.value = '';
-        uploadedLogo = null;
-        logoName.textContent = 'Kein Logo ausgewaehlt';
-        updateBrandingSummary();
-        scheduleRender();
-        return;
-    }
-
-    try {
-        const reader = new FileReader();
-        reader.onerror = () => {
-            showError('Fehler beim Lesen der Datei.');
-            uploadedLogo = null;
-            logoName.textContent = 'Kein Logo ausgewaehlt';
-            scheduleRender();
-        };
-        reader.onload = (event) => {
-            const img = new Image();
-            img.onerror = () => {
-                showError('Fehler beim Laden des Bildes. Datei ist moeglicherweise beschaedigt.');
-                uploadedLogo = null;
-                logoName.textContent = 'Kein Logo ausgewaehlt';
-                scheduleRender();
-            };
-            img.onload = () => {
-                const dimValidation = validateImageDimensions(img);
-                if (!dimValidation.valid) {
-                    showError(dimValidation.error);
-                    logoInput.value = '';
-                    uploadedLogo = null;
-                    logoName.textContent = 'Kein Logo ausgewaehlt';
-                    scheduleRender();
-                    return;
-                }
-                clearError();
-                logoEnabled.checked = true;
-                uploadedLogo = img;
-                logoName.textContent = file.name;
-                updateLogoState();
-                scheduleRender();
-            };
-            img.src = event.target.result;
-        };
-        reader.readAsDataURL(file);
-    } catch (err) {
-        showError('Unerwarteter Fehler beim Datei-Upload.');
-        uploadedLogo = null;
-        logoName.textContent = 'Kein Logo ausgewaehlt';
-        scheduleRender();
-    }
-});
+logoInput.addEventListener('change', event => changeLogo(event.target.files[0]));
 
 // Generate timestamp string for download filenames: YYYYMMDD-HHMMSS
 function getTimestampSuffix() {

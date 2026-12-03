@@ -51,7 +51,7 @@ test('pending and failed renders cannot export a previous snapshot', () => {
     const enabled = [];
     let pending, input = { payload: 'new' };
     const sandbox = vm.createContext({
-        lastPayload: 'previous', lastQr: {}, lastOptions: {}, currentCanvas: {}, renderTimer: null,
+        logoLoad: null, lastPayload: 'previous', lastQr: {}, lastOptions: {}, currentCanvas: {}, renderTimer: null,
         getInputResult: () => input, getRenderOptions: () => ({}), effectiveEcc: () => 'M',
         createQRMatrix: () => { if (input.payload === 'bad') throw Error('encode'); return {}; },
         renderToCanvas: () => ({ canvas: {} }), qrcodeDiv: { appendChild() {} },
@@ -64,10 +64,114 @@ test('pending and failed renders cannot export a previous snapshot', () => {
     pending();
     assert.equal(enabled.at(-1), true);
     assert.equal(sandbox.lastPayload, 'new');
+    sandbox.logoLoad = {};
+    sandbox.scheduleRender();
+    pending();
+    assert.equal(enabled.at(-1), false, 'a pending logo must not export a provisional symbol');
+    sandbox.logoLoad = null;
     input = { payload: 'bad' };
     sandbox.scheduleRender();
     pending();
     assert.equal(enabled.at(-1), false);
     assert.equal(sandbox.lastPayload, '');
     assert.equal(sandbox.currentCanvas, null);
+});
+
+function pngHeader(width, height) {
+    const bytes = Buffer.alloc(33);
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(bytes);
+    bytes.writeUInt32BE(13, 8);
+    bytes.write('IHDR', 12);
+    bytes.writeUInt32BE(width, 16);
+    bytes.writeUInt32BE(height, 20);
+    return Uint8Array.from(bytes).buffer;
+}
+
+test('logo uploads cancel old readers and ignore older decodes and removals', async () => {
+    const reads = [], decodes = [], errors = [];
+    const sandbox = vm.createContext({
+        AbortController, logoLoad: null, uploadedLogo: null,
+        MAX_IMAGE_DIMENSION: 4096, MAX_IMAGE_PIXELS: 8_000_000, MAX_FILE_SIZE: 5 * 1024 * 1024,
+        ALLOWED_IMAGE_TYPES: ['image/png'],
+        logoName: {}, logoInput: {}, updateLogoState() {}, scheduleRender() {},
+        showError: value => errors.push(value), clearError() {},
+        FileReader: class {
+            readAsArrayBuffer(file) { reads.push({ file, reader: this }); }
+            readAsDataURL(file) { this.finish(file.name); }
+            finish(value) { this.result = value; this.onload(); this.onloadend(); }
+            abort() { this.cancelled = true; this.onabort(); this.onloadend(); }
+        },
+        Image: class {
+            naturalWidth = 64;
+            naturalHeight = 32;
+            removeAttribute() { this.cancelled = true; }
+            decode() {
+                return new Promise((resolve, reject) => decodes.push({ image: this, resolve, reject }));
+            }
+        },
+    });
+    vm.runInContext(section('function validateImageFile(', '// --- Content Type Selection'), sandbox);
+    const file = (name, width = 64, height = 32) => ({
+        name, size: 33, type: 'image/png', header: pngHeader(width, height),
+    });
+    const load = value => sandbox.changeLogo(value);
+    const readLatest = async () => {
+        const { file: current, reader } = reads.at(-1);
+        reader.finish(current.header);
+        await Promise.resolve();
+        await Promise.resolve();
+    };
+    const superseded = load(file('first.png'));
+    const firstReader = reads.at(-1).reader;
+    const old = load(file('old.png'));
+    await superseded;
+    assert.equal(firstReader.cancelled, true);
+    await readLatest();
+    const oldDecode = decodes.at(-1);
+    const newest = load(file('new.png'));
+    await readLatest();
+    decodes.at(-1).resolve();
+    await newest;
+    oldDecode.reject(new Error('stale failure'));
+    await old;
+    assert.equal(oldDecode.image.cancelled, true);
+    assert.equal(sandbox.uploadedLogo.src, 'new.png');
+    assert.equal(sandbox.logoName.textContent, 'new.png');
+
+    const beforeRemove = load(file('before-remove.png'));
+    await readLatest();
+    const removed = decodes.at(-1);
+    await load(undefined);
+    removed.resolve();
+    await beforeRemove;
+    assert.equal(sandbox.uploadedLogo, null);
+    assert.equal(sandbox.logoLoad, null);
+
+    const previousDecodes = decodes.length;
+    const oversized = load(file('huge.png', 4096, 4096));
+    await readLatest();
+    await oversized;
+    const wrongSignature = load({ ...file('wrong.png'), header: new ArrayBuffer(33) });
+    await readLatest();
+    await wrongSignature;
+    assert.equal(decodes.length, previousDecodes, 'bad headers must fail before decoding');
+    assert.equal(errors.length, 2);
+    assert.match(errors[0], /8 Millionen Pixel/);
+    assert.match(errors[1], /Bildkopf/);
+});
+
+test('export history tolerates malformed records and unavailable storage', () => {
+    const valid = { type: 'WLAN', format: 'png', time: '10:00' };
+    let value = '{}';
+    const sandbox = vm.createContext({
+        HISTORY_KEY: 'test',
+        localStorage: { getItem: () => value, setItem() { throw new Error('full'); } },
+    });
+    vm.runInContext(section('function getHistory(', 'function renderHistory('), sandbox);
+    assert.equal(sandbox.getHistory().length, 0);
+    value = JSON.stringify([null, { format: 1 }, { ...valid, format: 'bogus' }, valid]);
+    assert.deepEqual(JSON.parse(JSON.stringify(sandbox.getHistory())), [valid]);
+    assert.doesNotThrow(() => sandbox.saveHistory([valid]));
+    sandbox.localStorage.getItem = () => { throw new Error('disabled'); };
+    assert.equal(sandbox.getHistory().length, 0);
 });

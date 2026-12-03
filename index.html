@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; script-src 'self' https://analytics.varga.media; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src https://analytics.varga.media;">
+        content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'none';">
     <title>QR-Code Generator – kostenlos QR-Codes erstellen | varga.media</title>
     <meta name="description"
         content="QR-Codes fuer Links, WLAN, vCard, E-Mail und mehr kostenlos erstellen — mit Farben, Logos und Stil-Presets. Laeuft komplett im Browser, ohne Anmeldung.">
@@ -51,7 +51,6 @@
         "publisher": { "@type": "Organization", "name": "Varga Media", "url": "https://varga.media" }
     }
     </script>
-    <script defer src="https://analytics.varga.media/script.js" data-website-id="8734d0e4-54a9-4abb-8719-5ed99592fc8d"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="stylesheet" href="fonts/fonts.css">
     <link rel="stylesheet" href="styles.css?v=2.4.0">
@@ -448,7 +447,7 @@
     </div>
 
     <script src="vendor/qrcode.min.js"></script>
-    <script src="script.js?v=2.2.2"></script>
+    <script src="script.js?v=2.2.3"></script>
 </body>
 
 </html>
