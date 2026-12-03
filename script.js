@@ -918,7 +918,7 @@ function buildEps(qr, options) {
     const offset = options.quietZone * cellSize;
     const fg = hexToRgb(options.fgColor);
     const bg = hexToRgb(options.bgColor);
-    const scale = options.moduleScale;
+    const drawSize = cellSize * options.moduleScale;
     const commands = [
         '%!PS-Adobe-3.0 EPSF-3.0',
         `%%BoundingBox: 0 0 ${size} ${size}`,
@@ -935,8 +935,7 @@ function buildEps(qr, options) {
 
     for (let row = 0; row < moduleCount; row++) {
         for (let col = 0; col < moduleCount; col++) {
-            if (!qr.isDark(row, col)) continue;
-            const drawSize = cellSize * scale;
+            if (!qr.isDark(row, col) || isFinderZone(row, col, moduleCount)) continue;
             const x = offset + col * cellSize + (cellSize - drawSize) / 2;
             const y = size - (offset + row * cellSize + (cellSize + drawSize) / 2);
 
@@ -946,6 +945,19 @@ function buildEps(qr, options) {
                 commands.push(`${trimNumber(x)} ${trimNumber(y)} ${trimNumber(drawSize)} ${trimNumber(drawSize)} rectfill`);
             }
         }
+    }
+
+    // Continuous finder rings remain recognizable when EPS is rasterized at print resolution.
+    const rectanglePath = (x, y, width) => {
+        const w = trimNumber(width);
+        return `${trimNumber(x)} ${trimNumber(y)} moveto ${w} 0 rlineto 0 ${w} rlineto -${w} 0 rlineto closepath`;
+    };
+    const far = offset + (moduleCount - 7) * cellSize;
+    for (const [x, y] of [[offset, far], [far, far], [offset, offset]]) {
+        const outer = rectanglePath(x, y, 7 * cellSize);
+        const inner = rectanglePath(x + cellSize, y + cellSize, 5 * cellSize);
+        commands.push(`newpath ${outer} ${inner} eofill`);
+        commands.push(`${trimNumber(x + 2 * cellSize)} ${trimNumber(y + 2 * cellSize)} ${trimNumber(3 * cellSize)} ${trimNumber(3 * cellSize)} rectfill`);
     }
 
     commands.push('showpage', '%%EOF');

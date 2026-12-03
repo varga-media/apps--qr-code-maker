@@ -175,3 +175,32 @@ test('export history tolerates malformed records and unavailable storage', () =>
     sandbox.localStorage.getItem = () => { throw new Error('disabled'); };
     assert.equal(sandbox.getHistory().length, 0);
 });
+
+test('styled EPS exports retain continuous finder patterns at print resolution', t => {
+    for (const program of ['gs', 'zbarimg']) {
+        const probe = spawnSync(program, ['--version'], { stdio: 'ignore' });
+        if (probe.error?.code === 'ENOENT') return t.skip(program + ' is not installed');
+        assert.equal(probe.status, 0);
+    }
+    vm.runInContext(
+        section('function isFinderZone(', 'function drawModule(') +
+        section('function trimNumber(', 'function svgRect(') +
+        section('function hexToRgb(', 'function buildPdfBlob('), encoder,
+    );
+    const value = 'https://example.com/synthetic-marker';
+    const dir = fs.mkdtempSync(path.join(tmpdir(), 'qr-eps-readback-'));
+    try {
+        const eps = path.join(dir, 'symbol.eps'), raster = path.join(dir, 'symbol.png');
+        fs.writeFileSync(eps, encoder.buildEps(encoder.createQRMatrix(value, 'H'), {
+            outputSize: 512, quietZone: 4, fgColor: '#6c5ce7', bgColor: '#ffffff',
+            moduleScale: 0.92, qrStyle: 'rounded', transparentBackground: false,
+        }));
+        const render = spawnSync('gs', [
+            '-q', '-dSAFER', '-dBATCH', '-dNOPAUSE', '-dEPSCrop', '-sDEVICE=pnggray', '-r144', '-o', raster, eps,
+        ], { encoding: 'utf8' });
+        assert.equal(render.status, 0, render.stderr);
+        const decoder = spawnSync('zbarimg', ['--nodbus', '--raw', '--quiet', raster], { encoding: 'utf8' });
+        assert.equal(decoder.status, 0, decoder.stderr);
+        assert.equal(decoder.stdout, value + '\n');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
