@@ -416,6 +416,7 @@ function getInputResult() {
 // --- QR Code Rendering ---
 
 function createQRMatrix(text, ecc) {
+    qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
     const qr = qrcode(0, ecc);
     qr.addData(text);
     qr.make();
@@ -954,24 +955,24 @@ function renderGhostPreview() {
 }
 
 function renderPreview() {
-    const result = getInputResult();
-
-    if (!result.payload) {
-        lastPayload = '';
-        lastQr = null;
-        lastOptions = null;
-        currentCanvas = null;
-        setExportEnabled(false);
-        renderGhostPreview();
-        setStatus('idle', 'Warte auf Inhalt', result.hint || 'Gib oben einen Inhalt ein - die Vorschau aktualisiert sich live.');
-        return;
-    }
-
+    lastPayload = '';
+    lastQr = null;
+    lastOptions = null;
+    currentCanvas = null;
+    setExportEnabled(false);
     try {
+        const result = getInputResult();
+        if (!result.payload) {
+            renderGhostPreview();
+            setStatus('idle', 'Warte auf Inhalt', result.hint || 'Gib oben einen Inhalt ein - die Vorschau aktualisiert sich live.');
+            return;
+        }
+
         const options = getRenderOptions();
         const ecc = effectiveEcc();
         const qr = createQRMatrix(result.payload, ecc);
         const { canvas } = renderToCanvas(qr, options);
+        const warnings = runScanCheck(result.payload, options, ecc);
         qrcodeDiv.innerHTML = '';
         qrcodeDiv.appendChild(canvas);
         currentCanvas = canvas;
@@ -981,19 +982,19 @@ function renderPreview() {
         setExportEnabled(true);
         clearError();
 
-        const warnings = runScanCheck(result.payload, options, ecc);
         if (warnings.length) {
             setStatus('warn', 'Eingeschraenkt scanbar', warnings[0]);
         } else {
             setStatus('ok', 'Gut scanbar', 'Dein QR-Code ist bereit zum Download.');
         }
     } catch (err) {
-        setExportEnabled(false);
+        renderGhostPreview();
         setStatus('warn', 'Zu viele Daten', 'Der Inhalt ist zu lang fuer einen QR-Code - kuerze den Text.');
     }
 }
 
 function scheduleRender() {
+    setExportEnabled(false);
     window.clearTimeout(renderTimer);
     renderTimer = window.setTimeout(() => {
         renderPreview();
@@ -1600,6 +1601,7 @@ function getTimestampSuffix() {
 
 // Download with Error Handling
 downloadBtn.addEventListener('click', async () => {
+    if (downloadBtn.disabled) return;
     try {
         if (!currentCanvas || !lastQr || !lastOptions) {
             showError('Bitte gib zuerst einen Inhalt ein.');
@@ -1636,8 +1638,10 @@ downloadBtn.addEventListener('click', async () => {
 });
 
 shareBtn.addEventListener('click', async () => {
+    if (shareBtn.disabled) return;
+    const payload = lastPayload;
     try {
-        if (!lastPayload || !currentCanvas) {
+        if (!payload || !currentCanvas) {
             showError('Bitte gib zuerst einen Inhalt ein.');
             return;
         }
@@ -1650,7 +1654,7 @@ shareBtn.addEventListener('click', async () => {
             return;
         }
 
-        await navigator.clipboard.writeText(lastPayload);
+        await navigator.clipboard.writeText(payload);
         setStatus('ok', 'Inhalt kopiert', 'Der QR-Inhalt wurde in die Zwischenablage kopiert.');
     } catch (err) {
         showError('Teilen ist in diesem Browser nicht verfuegbar.');
