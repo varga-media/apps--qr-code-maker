@@ -1,8 +1,7 @@
 """Privacy-/Lokalitaets-Guards: sichert den Claim "100% lokal im Browser" ab.
 
-Erlaubter externer Host ist ausschliesslich analytics.varga.media (Umami,
-selbst gehostet). Fonts und QR-Library sind self-hosted; script.js darf
-keinerlei Netzwerkoperationen enthalten.
+Fonts und QR-Library werden lokal geladen. Die Seite mit QR-Eingaben
+erlaubt keine Skripte oder Netzwerkverbindungen zu externen Diensten.
 """
 
 import re
@@ -11,7 +10,7 @@ from pathlib import Path
 import pytest
 
 PROJECT_ROOT = Path(__file__).parent.parent.parent
-ALLOWED_EXTERNAL = {"analytics.varga.media", "varga.media", "qr.varga.media", "schema.org"}
+ALLOWED_EXTERNAL = {"varga.media", "qr.varga.media", "schema.org"}
 
 
 @pytest.fixture(scope="module")
@@ -51,16 +50,24 @@ def test_script_js_makes_no_network_calls():
         assert pattern not in js, f"script.js enthaelt Netzwerk-API: {pattern}"
 
 
-def test_csp_restricts_to_self_plus_analytics(index_html):
+def test_csp_blocks_external_scripts_and_connections(index_html):
     match = re.search(r'Content-Security-Policy"\s+content="([^"]+)"', index_html)
     assert match, "CSP meta tag fehlt"
     csp = match.group(1)
     assert "default-src 'none'" in csp
     assert "font-src 'self'" in csp
-    assert "connect-src https://analytics.varga.media" in csp
-    assert "cdn.jsdelivr.net" not in csp and "googleapis" not in csp
+    assert "script-src 'self';" in csp
+    assert "connect-src 'none';" in csp
+    assert "https://" not in csp
+    assert re.findall(r'<script[^>]+src="([^"]+)"', index_html) == [
+        "vendor/qrcode.min.js",
+        re.search(r'<script src="(script\.js\?v=[0-9.]+)"', index_html).group(1),
+    ]
     nginx = (PROJECT_ROOT / "nginx.conf").read_text(encoding="utf-8")
-    assert "cdn.jsdelivr.net" not in nginx and "googleapis" not in nginx
+    headers = re.findall(r'add_header Content-Security-Policy "([^"]+)"', nginx)
+    assert len(headers) == 3
+    assert all(header.rstrip(";") == csp.rstrip(";") for header in headers)
+
 
 
 def test_legal_footer_links(index_html):

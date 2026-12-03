@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; script-src 'self' https://analytics.varga.media; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src https://analytics.varga.media;">
+        content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'none';">
     <title>QR-Code Generator – kostenlos QR-Codes erstellen | varga.media</title>
     <meta name="description"
         content="QR-Codes fuer Links, WLAN, vCard, E-Mail und mehr kostenlos erstellen — mit Farben, Logos und Stil-Presets. Laeuft komplett im Browser, ohne Anmeldung.">
@@ -51,10 +51,9 @@
         "publisher": { "@type": "Organization", "name": "Varga Media", "url": "https://varga.media" }
     }
     </script>
-    <script defer src="https://analytics.varga.media/script.js" data-website-id="8734d0e4-54a9-4abb-8719-5ed99592fc8d"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="stylesheet" href="fonts/fonts.css">
-    <link rel="stylesheet" href="styles.css?v=2.4.0">
+    <link rel="stylesheet" href="styles.css?v=2.4.1">
 </head>
 
 <body data-theme="orchid">
@@ -307,9 +306,9 @@
                         <div id="logoOptions" class="logo-options" hidden>
                             <div class="file-upload">
                                 <input type="file" id="logoInput" accept="image/png,image/jpeg,image/gif,image/webp">
-                                <div class="file-upload-btn">Logo auswaehlen (PNG/JPG/WebP)</div>
+                                <div class="file-upload-btn">Logo auswaehlen (PNG/JPG/GIF/WebP)</div>
                             </div>
-                            <div id="logoName" class="logo-name-display">Kein Logo ausgewaehlt</div>
+                            <div id="logoName" class="logo-name-display" role="status">Kein Logo ausgewaehlt</div>
                             <div class="input-group">
                                 <label for="logoSize">Logo Groesse: <span id="logoSizeVal">20%</span></label>
                                 <input type="range" id="logoSize" min="8" max="30" value="20">
@@ -448,7 +447,7 @@
     </div>
 
     <script src="vendor/qrcode.min.js"></script>
-    <script src="script.js?v=2.2.1"></script>
+    <script src="script.js?v=2.2.5"></script>
 </body>
 
 </html>

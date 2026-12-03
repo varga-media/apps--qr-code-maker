@@ -941,9 +941,7 @@ select:focus {
     color: var(--text-3);
     font-size: 0.82rem;
     margin-bottom: 10px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
 }
 
 .field-note {

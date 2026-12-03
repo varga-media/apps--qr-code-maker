@@ -73,6 +73,7 @@ const brandingSummary = document.getElementById('brandingSummary');
 // Constants
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
 const MAX_IMAGE_DIMENSION = 4096; // px
+const MAX_IMAGE_PIXELS = 8_000_000;
 const MAX_QR_TEXT_LENGTH = 4296;
 const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 const HISTORY_KEY = 'qr-maker-export-history';
@@ -132,6 +133,7 @@ let currentTab = 'link';
 let currentPreset = 'orchid';
 let colorMode = 'gradient';
 let uploadedLogo = null;
+let logoLoad = null;
 let selectedFormat = 'png';
 let lastPayload = '';
 let lastQr = null;
@@ -164,10 +166,15 @@ function setStatus(state, title, detail) {
 // --- Input Sanitization ---
 
 function sanitizeInput(text) {
-    if (text.length > MAX_QR_TEXT_LENGTH) {
-        return text.substring(0, MAX_QR_TEXT_LENGTH);
-    }
-    return text;
+    return truncateText(text, MAX_QR_TEXT_LENGTH);
+}
+
+function truncateText(text, limit) {
+    if (text.length <= limit) return text;
+    const last = text.charCodeAt(limit - 1);
+    const next = text.charCodeAt(limit);
+    const splitsSurrogatePair = last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff;
+    return text.slice(0, splitsSurrogatePair ? limit - 1 : limit);
 }
 
 function escapeWifiField(value) {
@@ -192,6 +199,8 @@ function normalizePaypalHandle(value) {
 
 function escapeXml(value) {
     return String(value)
+        // XML 1.0 rejects some characters that a browser text field accepts.
+        .replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, '\ufffd')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
@@ -215,14 +224,200 @@ function validateImageFile(file) {
     return { valid: true, error: null };
 }
 
-function validateImageDimensions(img) {
-    if (img.width > MAX_IMAGE_DIMENSION || img.height > MAX_IMAGE_DIMENSION) {
-        return {
-            valid: false,
-            error: `Bild zu gross (${img.width}x${img.height}px). Maximum: ${MAX_IMAGE_DIMENSION}x${MAX_IMAGE_DIMENSION}px.`
-        };
+function validateImageDimensions(width, height) {
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1
+        || width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION
+        || width * height > MAX_IMAGE_PIXELS) {
+        throw new Error('Logo zu gross oder ungueltig: maximal 4096 Pixel je Kante und 8 Millionen Pixel insgesamt.');
     }
-    return { valid: true, error: null };
+}
+
+function webpDimensions(bytes, view, text) {
+    if (bytes.length < 20 || text(0, 4) !== 'RIFF' || text(8, 4) !== 'WEBP'
+        || view.getUint32(4, true) + 8 !== bytes.length) return null;
+
+    const u24 = offset => bytes[offset] + bytes[offset + 1] * 256 + bytes[offset + 2] * 65536;
+    const chunk = (offset, limit) => {
+        if (offset + 8 > limit) return null;
+        const start = offset + 8;
+        const size = view.getUint32(offset + 4, true);
+        const end = start + size;
+        const next = end + (size & 1);
+        if (next > limit) return null;
+        return { kind: text(offset, 4), start, size, end, next };
+    };
+    const imageSize = ({ kind, start, size }) => {
+        if (kind === 'VP8 ' && size >= 10 && !(bytes[start] & 1) && text(start + 3, 3) === '\x9d\x01*') {
+            return [view.getUint16(start + 6, true) & 16383, view.getUint16(start + 8, true) & 16383];
+        }
+        if (kind === 'VP8L' && size >= 5 && bytes[start] === 47) {
+            const packed = view.getUint32(start + 1, true);
+            if (packed >>> 29 === 0) return [(packed & 16383) + 1, ((packed >>> 14) & 16383) + 1];
+        }
+        return null;
+    };
+    const first = chunk(12, bytes.length);
+    if (!first) return null;
+    if (first.kind !== 'VP8X') return first.next === bytes.length ? imageSize(first) : null;
+    if (first.size !== 10) return null;
+    const width = u24(first.start + 4) + 1;
+    const height = u24(first.start + 7) + 1;
+    validateImageDimensions(width, height);
+    const animated = Boolean(bytes[first.start] & 2);
+    let hasAnimationHeader = false;
+    let hasImage = false;
+
+    for (let offset = first.next; offset < bytes.length;) {
+        const current = chunk(offset, bytes.length);
+        if (!current) return null;
+        offset = current.next;
+        if (current.kind === 'ANIM') {
+            if (!animated || hasAnimationHeader || current.size !== 6) return null;
+            hasAnimationHeader = true;
+        } else if (current.kind === 'ANMF') {
+            if (!hasAnimationHeader || current.size < 16) return null;
+            const start = current.start;
+            const frameWidth = u24(start + 6) + 1;
+            const frameHeight = u24(start + 9) + 1;
+            if (2 * u24(start) + frameWidth > width || 2 * u24(start + 3) + frameHeight > height) return null;
+            let frame = chunk(start + 16, current.end);
+            if (frame?.kind === 'ALPH') frame = chunk(frame.next, current.end);
+            const dimensions = frame && imageSize(frame);
+            if (!dimensions || dimensions[0] !== frameWidth || dimensions[1] !== frameHeight) return null;
+            // Ancillary chunks may follow the image inside a frame.
+            for (let extra = frame.next; extra < current.end;) {
+                const ancillary = chunk(extra, current.end);
+                if (!ancillary || ['ALPH', 'VP8 ', 'VP8L'].includes(ancillary.kind)) return null;
+                extra = ancillary.next;
+            }
+            hasImage = true;
+        } else if (current.kind === 'VP8 ' || current.kind === 'VP8L') {
+            const dimensions = imageSize(current);
+            if (animated || hasImage || !dimensions || dimensions[0] !== width || dimensions[1] !== height) return null;
+            hasImage = true;
+        } else if (current.kind === 'VP8X') {
+            return null;
+        }
+    }
+    return hasImage ? [width, height] : null;
+}
+
+function logoDimensions(buffer, mime) {
+    const bytes = new Uint8Array(buffer);
+    const view = new DataView(buffer);
+    const text = (offset, length) => String.fromCharCode(...bytes.subarray(offset, offset + length));
+    if (mime === 'image/png' && bytes.length >= 33 &&
+        view.getUint32(0) === 0x89504e47 && view.getUint32(4) === 0x0d0a1a0a &&
+        view.getUint32(8) === 13 && text(12, 4) === 'IHDR') {
+        return [view.getUint32(16), view.getUint32(20)];
+    }
+    if (mime === 'image/gif' && bytes.length >= 13 && ['GIF87a', 'GIF89a'].includes(text(0, 6))) {
+        const width = view.getUint16(6, true), height = view.getUint16(8, true);
+        validateImageDimensions(width, height);
+        // GIF frames have their own dimensions. Check them before the browser decodes pixels.
+        const tableBytes = packed => packed & 128 ? 3 * (2 << (packed & 7)) : 0;
+        let offset = 13 + tableBytes(bytes[10]), frames = 0;
+        while (offset < bytes.length) {
+            const block = bytes[offset++];
+            if (block === 0x3b && frames) return [width, height];
+            if (block === 0x2c && offset + 10 <= bytes.length) {
+                const w = view.getUint16(offset + 4, true), h = view.getUint16(offset + 6, true);
+                if (w + view.getUint16(offset, true) > width || h + view.getUint16(offset + 2, true) > height) break;
+                validateImageDimensions(w, h);
+                offset += 10 + tableBytes(bytes[offset + 8]);
+                frames++;
+            } else if (block === 0x21) {
+                offset++;
+            } else {
+                break;
+            }
+            while (offset < bytes.length && bytes[offset]) offset += 1 + bytes[offset];
+            offset++;
+        }
+    }
+    if (mime === 'image/jpeg' && bytes[0] === 255 && bytes[1] === 216) {
+        let offset = 2;
+        while (offset + 3 < bytes.length && bytes[offset++] === 255) {
+            while (bytes[offset] === 255) offset++;
+            const marker = bytes[offset++];
+            if (marker === 0xda || marker === 0xd9 || offset + 2 > bytes.length) break;
+            const size = view.getUint16(offset);
+            if (size < 2 || offset + size > bytes.length) break;
+            if ([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker) && size >= 8) {
+                return [view.getUint16(offset + 5), view.getUint16(offset + 3)];
+            }
+            offset += size;
+        }
+    }
+    if (mime === 'image/webp') {
+        const dimensions = webpDimensions(bytes, view, text);
+        if (dimensions) return dimensions;
+    }
+    throw new Error('Dateityp und Bildkopf sind ungueltig oder passen nicht zusammen.');
+}
+
+function stopLogoLoad() {
+    logoLoad?.abort();
+    logoLoad = null;
+}
+
+function readLogoFile(file, method, signal) {
+    signal.throwIfAborted();
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        const abort = () => reader.abort();
+        signal.addEventListener('abort', abort, { once: true });
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('Fehler beim Lesen der Datei.'));
+        reader.onabort = () => reject(signal.reason);
+        reader.onloadend = () => signal.removeEventListener('abort', abort);
+        reader[method](file);
+    });
+}
+
+async function changeLogo(file) {
+    stopLogoLoad();
+    const load = file ? new AbortController() : null;
+    logoLoad = load;
+    uploadedLogo = null;
+    logoName.textContent = 'Kein Logo ausgewaehlt';
+    updateLogoState();
+    scheduleRender();
+    if (!load) return;
+    const { signal } = load;
+    try {
+        const validation = validateImageFile(file);
+        if (!validation.valid) throw new Error(validation.error);
+        const buffer = await readLogoFile(file, 'readAsArrayBuffer', signal);
+        validateImageDimensions(...logoDimensions(buffer, file.type));
+        const source = await readLogoFile(file, 'readAsDataURL', signal);
+        signal.throwIfAborted();
+        const image = new Image();
+        const abort = () => image.removeAttribute('src');
+        signal.addEventListener('abort', abort, { once: true });
+        try {
+            image.src = source;
+            await image.decode();
+        } finally {
+            signal.removeEventListener('abort', abort);
+        }
+        signal.throwIfAborted();
+        validateImageDimensions(image.naturalWidth, image.naturalHeight);
+        uploadedLogo = image;
+        logoName.textContent = file.name;
+        clearError();
+    } catch (error) {
+        if (signal.aborted) return;
+        logoInput.value = '';
+        logoName.textContent = error instanceof Error && error.name === 'Error' ? error.message :
+            'Fehler beim Laden des Bildes. Datei ist moeglicherweise beschaedigt.';
+    } finally {
+        if (logoLoad === load) {
+            logoLoad = null;
+            updateLogoState();
+            scheduleRender();
+        }
+    }
 }
 
 // --- Content Type Selection (chips + more menu) ---
@@ -416,6 +611,7 @@ function getInputResult() {
 // --- QR Code Rendering ---
 
 function createQRMatrix(text, ecc) {
+    qrcode.stringToBytes = value => new TextEncoder().encode(value);
     const qr = qrcode(0, ecc);
     qr.addData(text);
     qr.make();
@@ -443,8 +639,9 @@ function getRenderOptions() {
         logoEnabled: logoEnabled.checked,
         logoSize: parseInt(logoSize.value, 10) / 100,
         logoSrc: uploadedLogo ? uploadedLogo.src : null,
+        logoAspect: uploadedLogo ? uploadedLogo.naturalHeight / uploadedLogo.naturalWidth : 1,
         useBadge: useBadge.checked,
-        badgeText: sanitizeInput(badgeText.value.trim()).slice(0, 6) || 'QR'
+        badgeText: truncateText(badgeText.value.trim(), 6) || 'QR'
     };
 }
 
@@ -500,14 +697,17 @@ function paintLightArea(ctx, x, y, width, height, radius, options) {
 // Freizuhaltende Mitte-Zone (Badge/Logo-Matte) in Pixelkoordinaten.
 // Module, die diese Zone schneiden, werden uebersprungen statt von der
 // weissen Matte angeschnitten zu werden.
-function getCenterClearRect(actualSize, options, logoAspect) {
+function getCenterClearRect(actualSize, options) {
     const hasLogo = options.logoEnabled && options.logoSrc;
     if (!hasLogo && !options.useBadge) return null;
     const targetSize = actualSize * options.logoSize;
     const padding = Math.max(8, actualSize * 0.018);
-    const w = targetSize + padding * 2;
-    const h = (hasLogo && logoAspect) ? targetSize * logoAspect + padding * 2 : w;
-    return { x: (actualSize - w) / 2, y: (actualSize - h) / 2, w, h };
+    const aspect = hasLogo ? options.logoAspect : 1;
+    const width = targetSize / Math.max(1, aspect);
+    const height = targetSize * Math.min(1, aspect);
+    const w = width + padding * 2;
+    const h = height + padding * 2;
+    return { x: (actualSize - w) / 2, y: (actualSize - h) / 2, w, h, width, height, padding };
 }
 
 function cellIntersectsRect(x, y, cellSize, rect) {
@@ -577,40 +777,25 @@ function drawFinderPatterns(ctx, moduleCount, cellSize, offset, fillStyle, optio
     drawFinderShape(ctx, offset, last, finderSize, options.finderStyle, fillStyle, options);
 }
 
-function drawCenterDecoration(ctx, actualSize, options) {
-    const targetSize = actualSize * options.logoSize;
-    const centerX = actualSize / 2;
-    const centerY = actualSize / 2;
-    const padding = Math.max(8, actualSize * 0.018);
-    const matSize = targetSize + padding * 2;
-    const matX = centerX - matSize / 2;
-    const matY = centerY - matSize / 2;
+function drawCenterDecoration(ctx, actualSize, options, rect) {
+    if (!rect) return;
+    const { x, y, w, h, width, height, padding } = rect;
     const radius = Math.max(10, actualSize * 0.035);
+    paintLightArea(ctx, x, y, w, h, radius, options);
 
-    if (options.logoEnabled && uploadedLogo) {
-        const aspect = uploadedLogo.height / uploadedLogo.width;
-        const logoW = targetSize;
-        const logoH = targetSize * aspect;
-        const logoX = centerX - logoW / 2;
-        const logoY = centerY - logoH / 2;
-
-        paintLightArea(ctx, logoX - padding, logoY - padding, logoW + padding * 2, logoH + padding * 2, radius, options);
-        ctx.drawImage(uploadedLogo, logoX, logoY, logoW, logoH);
+    if (options.logoEnabled && options.logoSrc) {
+        ctx.drawImage(uploadedLogo, x + padding, y + padding, width, height);
         return;
     }
 
-    if (!options.useBadge) return;
-
     ctx.save();
-    paintLightArea(ctx, matX, matY, matSize, matSize, radius, options);
-    const badgeFill = getModuleFill(ctx, actualSize, options);
-    ctx.fillStyle = badgeFill;
-    fillRoundedRect(ctx, centerX - targetSize / 2, centerY - targetSize / 2, targetSize, targetSize, radius);
+    ctx.fillStyle = getModuleFill(ctx, actualSize, options);
+    fillRoundedRect(ctx, x + padding, y + padding, width, height, radius);
     ctx.fillStyle = '#ffffff';
-    ctx.font = `700 ${Math.max(14, Math.floor(targetSize * 0.28))}px Outfit, Arial, sans-serif`;
+    ctx.font = `700 ${Math.max(14, Math.floor(width * 0.28))}px Outfit, Arial, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(options.badgeText, centerX, centerY);
+    ctx.fillText(options.badgeText, actualSize / 2, actualSize / 2);
     ctx.restore();
 }
 
@@ -637,8 +822,7 @@ function renderToCanvas(qr, options) {
     const fillStyle = getModuleFill(ctx, actualSize, options);
     ctx.fillStyle = fillStyle;
 
-    const logoAspect = uploadedLogo ? uploadedLogo.height / uploadedLogo.width : null;
-    const clearRect = getCenterClearRect(actualSize, options, logoAspect);
+    const clearRect = getCenterClearRect(actualSize, options);
 
     for (let row = 0; row < moduleCount; row++) {
         for (let col = 0; col < moduleCount; col++) {
@@ -651,7 +835,7 @@ function renderToCanvas(qr, options) {
     }
 
     drawFinderPatterns(ctx, moduleCount, cellSize, offset, fillStyle, options);
-    drawCenterDecoration(ctx, actualSize, options);
+    drawCenterDecoration(ctx, actualSize, options, clearRect);
 
     return { canvas, ctx, actualSize };
 }
@@ -663,7 +847,8 @@ function trimNumber(value) {
 }
 
 function svgRect(x, y, width, height, radius, fill) {
-    const rx = radius ? ` rx="${trimNumber(radius)}" ry="${trimNumber(radius)}"` : '';
+    const corner = trimNumber(Math.min(radius, width / 2, height / 2));
+    const rx = radius ? ` rx="${corner}" ry="${corner}"` : '';
     return `<rect x="${trimNumber(x)}" y="${trimNumber(y)}" width="${trimNumber(width)}" height="${trimNumber(height)}"${rx} fill="${fill}"/>`;
 }
 
@@ -718,8 +903,8 @@ function buildSvg(qr, options) {
     const fill = options.useGradient ? 'url(#qrGradient)' : options.fgColor;
     const defs = options.useGradient
         ? options.gradientType === 'radial'
-            ? `<defs><radialGradient id="qrGradient" cx="50%" cy="50%" r="65%"><stop offset="0%" stop-color="${options.gradientColor}"/><stop offset="100%" stop-color="${options.fgColor}"/></radialGradient></defs>`
-            : `<defs><linearGradient id="qrGradient" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${options.gradientColor}"/><stop offset="100%" stop-color="${options.fgColor}"/></linearGradient></defs>`
+            ? `<defs><radialGradient id="qrGradient" gradientUnits="userSpaceOnUse" cx="${size / 2}" cy="${size / 2}" r="${trimNumber(size * 0.65)}"><stop offset="${trimNumber(100 * 0.1 / 0.65)}%" stop-color="${options.gradientColor}"/><stop offset="100%" stop-color="${options.fgColor}"/></radialGradient></defs>`
+            : `<defs><linearGradient id="qrGradient" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="${size}" y2="${size}"><stop offset="0%" stop-color="${options.gradientColor}"/><stop offset="100%" stop-color="${options.fgColor}"/></linearGradient></defs>`
         : '';
 
     const parts = [
@@ -731,7 +916,7 @@ function buildSvg(qr, options) {
         parts.push(svgRect(0, 0, size, size, 0, options.bgColor));
     }
 
-    const clearRect = getCenterClearRect(size, options, null);
+    const clearRect = getCenterClearRect(size, options);
 
     for (let row = 0; row < moduleCount; row++) {
         for (let col = 0; col < moduleCount; col++) {
@@ -749,21 +934,18 @@ function buildSvg(qr, options) {
     parts.push(svgFinder(last, offset, finderSize, options, fill));
     parts.push(svgFinder(offset, last, finderSize, options, fill));
 
-    const targetSize = size * options.logoSize;
-    const center = size / 2;
-    const padding = Math.max(8, size * 0.018);
-    const radius = Math.max(10, size * 0.035);
-    const light = options.transparentBackground ? '#ffffff' : options.bgColor;
-
-    if (options.logoEnabled && options.logoSrc) {
-        const mat = targetSize + padding * 2;
-        parts.push(svgRect(center - mat / 2, center - mat / 2, mat, mat, radius, light));
-        parts.push(`<image href="${escapeXml(options.logoSrc)}" x="${trimNumber(center - targetSize / 2)}" y="${trimNumber(center - targetSize / 2)}" width="${trimNumber(targetSize)}" height="${trimNumber(targetSize)}" preserveAspectRatio="xMidYMid meet"/>`);
-    } else if (options.useBadge) {
-        const mat = targetSize + padding * 2;
-        parts.push(svgRect(center - mat / 2, center - mat / 2, mat, mat, radius, light));
-        parts.push(svgRect(center - targetSize / 2, center - targetSize / 2, targetSize, targetSize, radius, fill));
-        parts.push(`<text x="${center}" y="${center}" text-anchor="middle" dominant-baseline="middle" fill="#ffffff" font-family="Outfit, Arial, sans-serif" font-size="${Math.max(14, Math.floor(targetSize * 0.28))}" font-weight="700">${escapeXml(options.badgeText)}</text>`);
+    if (clearRect) {
+        const { x, y, w, h, width, height, padding } = clearRect;
+        const radius = Math.max(10, size * 0.035);
+        const light = options.transparentBackground ? '#ffffff' : options.bgColor;
+        const center = size / 2;
+        parts.push(svgRect(x, y, w, h, radius, light));
+        if (options.logoEnabled && options.logoSrc) {
+            parts.push(`<image href="${escapeXml(options.logoSrc)}" x="${trimNumber(x + padding)}" y="${trimNumber(y + padding)}" width="${trimNumber(width)}" height="${trimNumber(height)}"/>`);
+        } else {
+            parts.push(svgRect(x + padding, y + padding, width, height, radius, fill));
+            parts.push(`<text x="${center}" y="${center}" text-anchor="middle" dominant-baseline="middle" fill="#ffffff" font-family="Outfit, Arial, sans-serif" font-size="${Math.max(14, Math.floor(width * 0.28))}" font-weight="700">${escapeXml(options.badgeText)}</text>`);
+        }
     }
 
     parts.push('</svg>');
@@ -785,11 +967,11 @@ function hexToRgb(hex) {
 function buildEps(qr, options) {
     const moduleCount = qr.getModuleCount();
     const size = options.outputSize;
-    const cellSize = size / (moduleCount + options.quietZone * 2);
-    const offset = options.quietZone * cellSize;
+    const totalModules = moduleCount + options.quietZone * 2;
     const fg = hexToRgb(options.fgColor);
     const bg = hexToRgb(options.bgColor);
-    const scale = options.moduleScale;
+    const drawSize = trimNumber(options.moduleScale);
+    const inset = (1 - options.moduleScale) / 2;
     const commands = [
         '%!PS-Adobe-3.0 EPSF-3.0',
         `%%BoundingBox: 0 0 ${size} ${size}`,
@@ -802,24 +984,36 @@ function buildEps(qr, options) {
         commands.push(`0 0 ${size} ${size} rectfill`);
     }
 
+    // Scale once in PostScript so adjacent full-size modules share the same edges.
+    commands.push('gsave', `${size} ${totalModules} div dup scale`, `${options.quietZone} dup translate`);
     commands.push(`${fg.r.toFixed(4)} ${fg.g.toFixed(4)} ${fg.b.toFixed(4)} setrgbcolor`);
 
     for (let row = 0; row < moduleCount; row++) {
         for (let col = 0; col < moduleCount; col++) {
-            if (!qr.isDark(row, col)) continue;
-            const drawSize = cellSize * scale;
-            const x = offset + col * cellSize + (cellSize - drawSize) / 2;
-            const y = size - (offset + row * cellSize + (cellSize + drawSize) / 2);
+            if (!qr.isDark(row, col) || isFinderZone(row, col, moduleCount)) continue;
+            const y = moduleCount - row - 1;
 
             if (options.qrStyle === 'dots') {
-                commands.push(`newpath ${trimNumber(x + drawSize / 2)} ${trimNumber(y + drawSize / 2)} ${trimNumber(drawSize / 2)} 0 360 arc fill`);
+                commands.push(`newpath ${col + 0.5} ${y + 0.5} ${trimNumber(options.moduleScale / 2)} 0 360 arc fill`);
             } else {
-                commands.push(`${trimNumber(x)} ${trimNumber(y)} ${trimNumber(drawSize)} ${trimNumber(drawSize)} rectfill`);
+                commands.push(`${trimNumber(col + inset)} ${trimNumber(y + inset)} ${drawSize} ${drawSize} rectfill`);
             }
         }
     }
 
-    commands.push('showpage', '%%EOF');
+    // Continuous finder rings remain recognizable when EPS is rasterized at print resolution.
+    const rectanglePath = (x, y, width) => {
+        return `${x} ${y} moveto ${width} 0 rlineto 0 ${width} rlineto -${width} 0 rlineto closepath`;
+    };
+    const far = moduleCount - 7;
+    for (const [x, y] of [[0, far], [far, far], [0, 0]]) {
+        const outer = rectanglePath(x, y, 7);
+        const inner = rectanglePath(x + 1, y + 1, 5);
+        commands.push(`newpath ${outer} ${inner} eofill`);
+        commands.push(`${x + 2} ${y + 2} 3 3 rectfill`);
+    }
+
+    commands.push('grestore', 'showpage', '%%EOF', '');
     return commands.join('\n');
 }
 
@@ -954,46 +1148,46 @@ function renderGhostPreview() {
 }
 
 function renderPreview() {
-    const result = getInputResult();
-
-    if (!result.payload) {
-        lastPayload = '';
-        lastQr = null;
-        lastOptions = null;
-        currentCanvas = null;
-        setExportEnabled(false);
-        renderGhostPreview();
-        setStatus('idle', 'Warte auf Inhalt', result.hint || 'Gib oben einen Inhalt ein - die Vorschau aktualisiert sich live.');
-        return;
-    }
-
+    lastPayload = '';
+    lastQr = null;
+    lastOptions = null;
+    currentCanvas = null;
+    setExportEnabled(false);
     try {
+        const result = getInputResult();
+        if (!result.payload) {
+            renderGhostPreview();
+            setStatus('idle', 'Warte auf Inhalt', result.hint || 'Gib oben einen Inhalt ein - die Vorschau aktualisiert sich live.');
+            return;
+        }
+
         const options = getRenderOptions();
         const ecc = effectiveEcc();
         const qr = createQRMatrix(result.payload, ecc);
         const { canvas } = renderToCanvas(qr, options);
+        const warnings = runScanCheck(result.payload, options, ecc);
         qrcodeDiv.innerHTML = '';
         qrcodeDiv.appendChild(canvas);
         currentCanvas = canvas;
         lastQr = qr;
         lastPayload = result.payload;
         lastOptions = options;
-        setExportEnabled(true);
+        setExportEnabled(!logoLoad);
         clearError();
 
-        const warnings = runScanCheck(result.payload, options, ecc);
         if (warnings.length) {
             setStatus('warn', 'Eingeschraenkt scanbar', warnings[0]);
         } else {
             setStatus('ok', 'Gut scanbar', 'Dein QR-Code ist bereit zum Download.');
         }
     } catch (err) {
-        setExportEnabled(false);
+        renderGhostPreview();
         setStatus('warn', 'Zu viele Daten', 'Der Inhalt ist zu lang fuer einen QR-Code - kuerze den Text.');
     }
 }
 
 function scheduleRender() {
+    setExportEnabled(false);
     window.clearTimeout(renderTimer);
     renderTimer = window.setTimeout(() => {
         renderPreview();
@@ -1266,14 +1460,21 @@ function setSelectedFormat(format) {
 
 function getHistory() {
     try {
-        return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+        const items = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+        if (!Array.isArray(items)) return [];
+        return items.slice(0, 8).filter(entry => entry && typeof entry.type === 'string' &&
+            typeof entry.time === 'string' && ['png', 'svg', 'pdf', 'eps', 'share'].includes(entry.format));
     } catch (err) {
         return [];
     }
 }
 
 function saveHistory(items) {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(items.slice(0, 8)));
+    try {
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(items.slice(0, 8)));
+    } catch {
+        // History is optional when storage is disabled or full.
+    }
 }
 
 function renderHistory() {
@@ -1332,6 +1533,8 @@ function captureSnapshot() {
 }
 
 function restoreSnapshot(snap) {
+    stopLogoLoad();
+    logoInput.value = '';
     snap.fields.forEach((f, i) => { f.value = snap.values[i]; });
     [wifiHidden.checked, logoEnabled.checked, useBadge.checked] = snap.checks;
     uploadedLogo = snap.logo;
@@ -1359,6 +1562,7 @@ function showUndoToast() {
 }
 
 function resetApp() {
+    stopLogoLoad();
     undoSnapshot = captureSnapshot();
     lastPayload = '';
     lastQr = null;
@@ -1493,6 +1697,10 @@ useBadge.addEventListener('change', () => {
 badgeText.addEventListener('input', updateBrandingSummary);
 
 logoEnabled.addEventListener('change', () => {
+    if (!logoEnabled.checked && logoLoad) {
+        stopLogoLoad();
+        logoInput.value = '';
+    }
     updateLogoState();
     scheduleRender();
 });
@@ -1523,71 +1731,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 
-// Logo Upload with Validation
-logoInput.addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (!file) {
-        uploadedLogo = null;
-        logoName.textContent = 'Kein Logo ausgewaehlt';
-        updateBrandingSummary();
-        scheduleRender();
-        return;
-    }
-
-    const validation = validateImageFile(file);
-    if (!validation.valid) {
-        showError(validation.error);
-        logoInput.value = '';
-        uploadedLogo = null;
-        logoName.textContent = 'Kein Logo ausgewaehlt';
-        updateBrandingSummary();
-        scheduleRender();
-        return;
-    }
-
-    try {
-        const reader = new FileReader();
-        reader.onerror = () => {
-            showError('Fehler beim Lesen der Datei.');
-            uploadedLogo = null;
-            logoName.textContent = 'Kein Logo ausgewaehlt';
-            scheduleRender();
-        };
-        reader.onload = (event) => {
-            const img = new Image();
-            img.onerror = () => {
-                showError('Fehler beim Laden des Bildes. Datei ist moeglicherweise beschaedigt.');
-                uploadedLogo = null;
-                logoName.textContent = 'Kein Logo ausgewaehlt';
-                scheduleRender();
-            };
-            img.onload = () => {
-                const dimValidation = validateImageDimensions(img);
-                if (!dimValidation.valid) {
-                    showError(dimValidation.error);
-                    logoInput.value = '';
-                    uploadedLogo = null;
-                    logoName.textContent = 'Kein Logo ausgewaehlt';
-                    scheduleRender();
-                    return;
-                }
-                clearError();
-                logoEnabled.checked = true;
-                uploadedLogo = img;
-                logoName.textContent = file.name;
-                updateLogoState();
-                scheduleRender();
-            };
-            img.src = event.target.result;
-        };
-        reader.readAsDataURL(file);
-    } catch (err) {
-        showError('Unerwarteter Fehler beim Datei-Upload.');
-        uploadedLogo = null;
-        logoName.textContent = 'Kein Logo ausgewaehlt';
-        scheduleRender();
-    }
-});
+logoInput.addEventListener('change', event => changeLogo(event.target.files[0]));
 
 // Generate timestamp string for download filenames: YYYYMMDD-HHMMSS
 function getTimestampSuffix() {
@@ -1600,6 +1744,7 @@ function getTimestampSuffix() {
 
 // Download with Error Handling
 downloadBtn.addEventListener('click', async () => {
+    if (downloadBtn.disabled) return;
     try {
         if (!currentCanvas || !lastQr || !lastOptions) {
             showError('Bitte gib zuerst einen Inhalt ein.');
@@ -1636,8 +1781,10 @@ downloadBtn.addEventListener('click', async () => {
 });
 
 shareBtn.addEventListener('click', async () => {
+    if (shareBtn.disabled) return;
+    const payload = lastPayload;
     try {
-        if (!lastPayload || !currentCanvas) {
+        if (!payload || !currentCanvas) {
             showError('Bitte gib zuerst einen Inhalt ein.');
             return;
         }
@@ -1650,7 +1797,7 @@ shareBtn.addEventListener('click', async () => {
             return;
         }
 
-        await navigator.clipboard.writeText(lastPayload);
+        await navigator.clipboard.writeText(payload);
         setStatus('ok', 'Inhalt kopiert', 'Der QR-Inhalt wurde in die Zwischenablage kopiert.');
     } catch (err) {
         showError('Teilen ist in diesem Browser nicht verfuegbar.');
