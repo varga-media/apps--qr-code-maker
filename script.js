@@ -1444,11 +1444,11 @@ function renderHistory() {
     });
 }
 
-function recordExport(format) {
+function recordExport(format, type) {
     const now = new Date();
     const items = getHistory();
     items.unshift({
-        type: TYPE_LABELS[currentTab] || 'QR',
+        type,
         format,
         time: now.toLocaleString('de-AT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
     });
@@ -1699,29 +1699,30 @@ downloadBtn.addEventListener('click', async () => {
         }
 
         const timestamp = getTimestampSuffix();
+        const type = TYPE_LABELS[currentTab] || 'QR';
         if (selectedFormat === 'svg') {
             const svg = buildSvg(lastQr, lastOptions);
             downloadBlob(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), `qrcode-${timestamp}.svg`);
-            recordExport('svg');
+            recordExport('svg', type);
             return;
         }
 
         if (selectedFormat === 'pdf') {
             downloadBlob(buildPdfBlob(currentCanvas), `qrcode-${timestamp}.pdf`);
-            recordExport('pdf');
+            recordExport('pdf', type);
             return;
         }
 
         if (selectedFormat === 'eps') {
             const eps = buildEps(lastQr, lastOptions);
             downloadBlob(new Blob([eps], { type: 'application/postscript' }), `qrcode-${timestamp}.eps`);
-            recordExport('eps');
+            recordExport('eps', type);
             return;
         }
 
         const blob = await canvasToBlob(currentCanvas, 'image/png');
         downloadBlob(blob, `qrcode-${timestamp}.png`);
-        recordExport('png');
+        recordExport('png', type);
     } catch (err) {
         showError('Fehler beim Download. Bitte versuche es erneut.');
     }

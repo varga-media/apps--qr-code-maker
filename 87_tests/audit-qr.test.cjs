@@ -204,3 +204,61 @@ test('styled EPS exports retain continuous finder patterns at print resolution',
         assert.equal(decoder.stdout, value + '\n');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('PNG export history keeps the source tab while canvas encoding is pending', async () => {
+    const downloads = [];
+    let finishEncoding;
+    let history = '[]';
+    const originalCanvas = {
+        toBlob(callback, type) {
+            assert.equal(type, 'image/png');
+            finishEncoding = callback;
+        },
+    };
+    const sandbox = vm.createContext({
+        Blob,
+        currentCanvas: originalCanvas,
+        currentTab: 'link',
+        lastQr: {},
+        lastOptions: {},
+        selectedFormat: 'png',
+        TYPE_LABELS: { link: 'Link', wifi: 'WLAN' },
+        HISTORY_KEY: 'test',
+        localStorage: {
+            getItem: () => history,
+            setItem: (key, value) => { history = value; },
+        },
+        downloadBtn: {
+            disabled: false,
+            addEventListener(event, handler) {
+                assert.equal(event, 'click');
+                this.click = handler;
+            },
+        },
+        getTimestampSuffix: () => 'test',
+        downloadBlob: (blob, filename) => downloads.push({ blob, filename }),
+        renderHistory() {},
+        showError: message => assert.fail(message),
+    });
+    vm.runInContext(
+        section('function canvasToBlob(', 'function downloadBlob(') +
+        section('function getHistory(', 'function renderHistory(') +
+        section('function recordExport(', '// --- Reset + Undo ---') +
+        section('// Download with Error Handling', "shareBtn.addEventListener('click'"),
+        sandbox,
+    );
+
+    const pending = sandbox.downloadBtn.click();
+    sandbox.currentTab = 'wifi';
+    sandbox.currentCanvas = {};
+    sandbox.selectedFormat = 'svg';
+    const blob = new Blob(['original PNG'], { type: 'image/png' });
+    finishEncoding(blob);
+    await pending;
+
+    assert.deepEqual(downloads, [{ blob, filename: 'qrcode-test.png' }]);
+    const entries = JSON.parse(history);
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].format, 'png');
+    assert.equal(entries[0].type, 'Link');
+});
