@@ -183,7 +183,11 @@ function escapeVCardField(value) {
 }
 
 function normalizePaypalHandle(value) {
-    return value.trim().replace(/^@/, '').replace(/^https?:\/\/(www\.)?paypal\.me\//i, '').split('/')[0];
+    const handle = value.trim()
+        .replace(/^@/, '')
+        .replace(/^https?:\/\/(?:www\.)?paypal\.me\//i, '')
+        .split(/[/?#]/, 1)[0];
+    return /^[a-z0-9][a-z0-9._-]*$/i.test(handle) ? handle : '';
 }
 
 function escapeXml(value) {
@@ -343,7 +347,7 @@ async function changeLogo(file) {
         if (logoLoad === load) {
             logoLoad = null;
             updateLogoState();
-            scheduleRender();
+            scheduleRender({ preserveError: true });
         }
     }
 }
@@ -444,8 +448,7 @@ function initTabs() {
 // --- QR Code Input Extraction ---
 // Builders return { payload, hint } - hint describes missing input (live mode, no error banner).
 
-function getPlainInput(value, hint) {
-    const payload = value.trim();
+function getPlainInput(payload, hint) {
     return payload ? { payload } : { payload: null, hint };
 }
 
@@ -510,13 +513,16 @@ function getVCardInput() {
 
 function getPaypalInput() {
     const handle = normalizePaypalHandle(paypalHandle.value);
-    if (!handle) return { payload: null, hint: 'Gib einen PayPal.me Namen ein.' };
+    if (!handle) return { payload: null, hint: 'Gib einen gueltigen PayPal.me Namen ein.' };
     const amount = paypalAmount.value.trim().replace(',', '.');
+    if (amount && !/^\d+(?:\.\d+)?$/.test(amount)) {
+        return { payload: null, hint: 'Gib einen gueltigen Betrag ein, z. B. 25,00.' };
+    }
     return { payload: `https://paypal.me/${encodeUriField(handle)}${amount ? `/${encodeUriField(amount)}` : ''}` };
 }
 
 function getInputResult() {
-    if (currentTab === 'link') return getPlainInput(qrText.value, 'Gib eine URL oder einen Text ein.');
+    if (currentTab === 'link') return getPlainInput(qrText.value.trim(), 'Gib eine URL oder einen Text ein.');
     if (currentTab === 'text') return getPlainInput(plainText.value, 'Gib einen Text ein.');
     if (currentTab === 'wifi') return getWifiInput();
     if (currentTab === 'email') return getEmailInput();
@@ -532,14 +538,14 @@ function getInputResult() {
 
 // Version 40 capacity for a single byte-mode segment, including the mode and length overhead.
 const QR_BYTE_LIMITS = new Map([['L', 2953], ['M', 2331], ['Q', 1663], ['H', 1273]]);
-const QR_BADGE_MIN_VERSION = 5;
-const QR_BADGE_VERSION_BYTE_LIMITS = { L: 106, M: 84, Q: 60, H: 44 };
+const QR_DECORATION_MIN_VERSION = 5;
+const QR_DECORATION_VERSION_BYTE_LIMITS = { L: 106, M: 84, Q: 60, H: 44 };
 const qrTextEncoder = new TextEncoder();
 qrcode.stringToBytes = value => qrTextEncoder.encode(value);
 
 class QrCapacityError extends RangeError {}
 
-function prepareQrSymbol(text, ecc, withBadge = false) {
+function prepareQrSymbol(text, ecc, withDecoration = false) {
     const limit = QR_BYTE_LIMITS.get(ecc);
     if (!limit) throw new RangeError('Ungueltige Fehlerkorrekturstufe.');
     // UTF-8 needs at least one byte per UTF-16 code unit.
@@ -548,9 +554,9 @@ function prepareQrSymbol(text, ecc, withBadge = false) {
         throw new QrCapacityError(`Maximal ${limit} UTF-8-Bytes bei Fehlerkorrektur ${ecc}. Kuerze den Inhalt.`);
     }
     const payload = wellFormedText(text);
-    // Compact symbols need extra codewords to recover from the modules the badge covers.
-    const version = withBadge && bytes.length <= QR_BADGE_VERSION_BYTE_LIMITS[ecc]
-        ? QR_BADGE_MIN_VERSION
+    // Compact symbols need extra codewords to recover from modules covered by badges or logos.
+    const version = withDecoration && bytes.length <= QR_DECORATION_VERSION_BYTE_LIMITS[ecc]
+        ? QR_DECORATION_MIN_VERSION
         : 0;
     const qr = qrcode(version, ecc);
     qr.addData(payload, 'Byte');
@@ -1109,12 +1115,11 @@ function renderPreview() {
 
         const options = getRenderOptions();
         const ecc = effectiveEcc();
-        const { qr, payload, byteLength } = prepareQrSymbol(result.payload, ecc, options.useBadge && !options.logo);
+        const { qr, payload, byteLength } = prepareQrSymbol(result.payload, ecc, options.useBadge || Boolean(options.logo));
         const { canvas } = renderToCanvas(qr, options);
         const warnings = runScanCheck(byteLength, options, ecc);
         qrcodeDiv.innerHTML = '';
         qrcodeDiv.appendChild(canvas);
-        clearError();
 
         if (warnings.length) {
             setStatus('warn', 'Eingeschraenkt scanbar', warnings[0]);
@@ -1138,10 +1143,11 @@ function renderPreview() {
     }
 }
 
-function scheduleRender() {
+function scheduleRender({ preserveError = false } = {}) {
     invalidatePreview();
     window.clearTimeout(renderTimer);
     renderTimer = window.setTimeout(() => {
+        if (!preserveError) clearError();
         renderPreview();
         saveSettings();
     }, 150);
@@ -1493,6 +1499,7 @@ function captureSnapshot() {
 function restoreSnapshot(snap) {
     stopLogoLoad();
     logoInput.value = '';
+    activateTab(document.querySelector(`.tab[data-tab="${snap.tab}"]`));
     snap.fields.forEach((f, i) => { f.value = snap.values[i]; });
     [wifiHidden.checked, logoEnabled.checked, useBadge.checked] = snap.checks;
     uploadedLogo = snap.logo;
@@ -1501,8 +1508,8 @@ function restoreSnapshot(snap) {
     setColorMode(snap.mode, { silent: true });
     markPreset(snap.preset);
     setSelectedFormat(snap.format);
-    activateTab(document.querySelector(`.tab[data-tab="${snap.tab}"]`));
     updateCharacterCount();
+    updateTypeSuggestion();
     updateLogoState();
     updateBrandingSummary();
     moduleScaleVal.textContent = `${moduleScale.value}%`;
@@ -1544,7 +1551,7 @@ function resetApp() {
     uploadedLogo = null;
     logoInput.value = '';
     logoName.textContent = 'Kein Logo ausgewaehlt';
-    typeSuggestion.hidden = true;
+    updateTypeSuggestion();
     applyStylePreset('orchid');
     setSelectedFormat('png');
     updateCharacterCount();

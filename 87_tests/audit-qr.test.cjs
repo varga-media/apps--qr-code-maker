@@ -617,3 +617,181 @@ test('completed clipboard work cannot set feedback on a newer preview', async ()
     await current;
     assert.match(errors[0], /Teilen ist in diesem Browser nicht verfuegbar/);
 });
+
+function loadAppActions() {
+    function element() {
+        const listeners = new Map();
+        return {
+            value: '', dataset: {}, checked: false, textContent: '',
+            classList: { add() {}, remove() {}, toggle() {} },
+            addEventListener: (event, listener) => listeners.set(event, listener),
+            click: () => listeners.get('click')(),
+            appendChild() {}, setAttribute() {}, scrollIntoView() {},
+        };
+    }
+
+    const fields = new Map();
+    const field = id => {
+        if (!fields.has(id)) fields.set(id, element());
+        return fields.get(id);
+    };
+    const tabs = ['link', 'text', 'more', 'paypal'].map(name => {
+        const tab = element();
+        tab.dataset.tab = name;
+        return tab;
+    });
+    const canvasContext = {
+        clearRect() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {},
+        quadraticCurveTo() {}, closePath() {}, fill() {}, save() {}, restore() {},
+        fillText() {}, drawImage() {}, createLinearGradient: () => ({ addColorStop() {} }),
+    };
+    const timers = new Map();
+    let timerId = 0;
+    const sandbox = vm.createContext({
+        TextEncoder, AbortController,
+        document: {
+            getElementById: field,
+            querySelector: selector => tabs.find(tab => selector === `.tab[data-tab="${tab.dataset.tab}"]`) ?? null,
+            querySelectorAll: selector => selector === '.tab' ? tabs : [],
+            createElement: () => ({ ...element(), getContext: () => canvasContext }),
+            addEventListener() {},
+        },
+        window: {
+            setTimeout: fn => { timers.set(++timerId, fn); return timerId; },
+            clearTimeout: id => timers.delete(id),
+        },
+        localStorage: { setItem() {} },
+        FileReader: class {
+            async readAsArrayBuffer(file) {
+                this.result = await file.arrayBuffer();
+                this.onload();
+                this.onloadend();
+            }
+        },
+    });
+    const evaluate = code => vm.runInContext(code, sandbox);
+    evaluate(lib + '\n' + section('// DOM Elements', '// --- Init ---'));
+    sandbox.initTabs();
+    field('resetBtn').click();
+
+    return {
+        field, sandbox, evaluate,
+        select: name => tabs.find(tab => tab.dataset.tab === name).click(),
+        render() {
+            const id = evaluate('renderTimer');
+            const draw = timers.get(id);
+            assert.equal(typeof draw, 'function');
+            timers.delete(id);
+            draw();
+            return evaluate('exportPreview');
+        },
+    };
+}
+
+test('free text and custom QR exports preserve whitespace while links are still trimmed', () => {
+    const app = loadAppActions();
+    for (const [tab, id, value, expected] of [
+        ['text', 'plainText', '  Café · 日本 · 🙂\n  ', '  Café · 日本 · 🙂\n  '],
+        ['more', 'customPayload', '\n  indented\n', '\n  indented\n'],
+        ['text', 'plainText', ' \t\n', ' \t\n'],
+        ['link', 'qrText', '  https://example.com  ', 'https://example.com'],
+    ]) {
+        app.field(id).value = value;
+        app.select(tab);
+        assert.equal(app.render()?.payload, expected, tab);
+    }
+    app.field('qrText').value = '  ';
+    app.select('link');
+    assert.equal(app.render(), null);
+    app.field('plainText').value = '';
+    app.select('text');
+    assert.equal(app.render(), null);
+});
+
+test('pasted PayPal.me URLs keep the intended profile and the separately entered amount', () => {
+    const app = loadAppActions();
+    const profile = app.field('paypalHandle');
+    const amount = app.field('paypalAmount');
+    app.select('paypal');
+    profile.value = 'https://www.paypal.me/ExampleUser?source=copy#note';
+    amount.value = '12,50';
+    const preview = app.render();
+    assert.ok(preview, 'a copied PayPal.me URL must be exportable');
+    const target = new URL(preview.payload);
+    assert.equal(target.origin, 'https://paypal.me');
+    assert.equal(target.pathname, '/ExampleUser/12.50');
+    assert.equal(target.search + target.hash, '');
+    profile.value = '@ExampleUser';
+    amount.value = '';
+    app.sandbox.scheduleRender();
+    assert.equal(app.render().payload, 'https://paypal.me/ExampleUser');
+});
+
+test('invalid PayPal.me recipient and amount segments cannot be exported', () => {
+    const app = loadAppActions();
+    for (const [profile, amount] of [['..', '12.50'], ['ExampleUser', '..'], ['https://example.com/name', '']]) {
+        app.field('paypalHandle').value = profile;
+        app.field('paypalAmount').value = amount;
+        app.select('paypal');
+        assert.equal(app.render(), null, `${profile} / ${amount}`);
+        assert.equal(app.field('downloadBtn').disabled, true);
+    }
+});
+
+test('reset and undo restore the custom badge and the suggestion for the restored input', () => {
+    const app = loadAppActions();
+    const input = app.field('qrText');
+    const badge = app.field('badgeText');
+    const suggestion = app.field('typeSuggestion');
+    input.value = 'mailto:name@example.com?subject=Caf%C3%A9';
+    badge.value = 'EIGEN';
+    app.sandbox.updateTypeSuggestion();
+    assert.equal(suggestion.hidden, false);
+
+    app.field('resetBtn').click();
+    assert.equal(suggestion.hidden, true);
+    assert.equal(app.evaluate('suggestionTarget'), null);
+    assert.equal(app.render(), null);
+    app.field('undoResetBtn').click();
+    const preview = app.render();
+    assert.equal(preview.payload, 'mailto:name@example.com?subject=Caf%C3%A9');
+    assert.equal(preview.options.badgeText, 'EIGEN');
+    assert.equal(suggestion.hidden, false);
+    app.field('typeSuggestionBtn').click();
+    assert.equal(app.render().payload, preview.payload);
+    assert.equal(app.field('customPayload').value, preview.payload);
+});
+
+test('a rejected logo stays visible as an error after the fallback QR renders', async () => {
+    const app = loadAppActions();
+    app.field('qrText').value = 'https://example.com';
+    app.field('logoEnabled').checked = true;
+    app.select('link');
+    assert.ok(app.render());
+    await app.sandbox.changeLogo(new File(['not a PNG'], 'invalid.png', { type: 'image/png' }));
+    assert.equal(app.field('downloadBtn').disabled, true);
+    const preview = app.render();
+    assert.equal(preview.options.logo, null);
+    assert.equal(app.field('downloadBtn').disabled, false);
+    assert.equal(app.field('errorMessage').hidden, false);
+    assert.match(app.field('errorMessage').textContent, /Bildkopf/);
+    await app.sandbox.changeLogo();
+    assert.ok(app.render());
+    assert.equal(app.field('errorMessage').hidden, true);
+});
+
+test('a short QR with only a logo uses extra codewords while an unbranded QR stays compact', () => {
+    const app = loadAppActions();
+    app.field('qrText').value = 'yes';
+    app.field('useBadge').checked = false;
+    app.field('logoEnabled').checked = true;
+    app.field('logoSize').value = '30';
+    app.evaluate('uploadedLogo = { naturalWidth: 32, naturalHeight: 32 }');
+    app.select('link');
+    const withLogo = app.render();
+    assert.equal(withLogo.payload, 'yes');
+    assert.equal(withLogo.qr.getModuleCount(), 37);
+    app.field('logoEnabled').checked = false;
+    app.sandbox.scheduleRender();
+    assert.equal(app.render().qr.getModuleCount(), 21);
+});
