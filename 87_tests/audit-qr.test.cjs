@@ -204,3 +204,50 @@ test('styled EPS exports retain continuous finder patterns at print resolution',
         assert.equal(decoder.stdout, value + '\n');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('restoring an invalid export format keeps PNG initialization usable', () => {
+    let saved;
+    const sandbox = vm.createContext({
+        SETTINGS_KEY: 'test',
+        selectedFormat: 'png',
+        localStorage: { getItem: () => JSON.stringify(saved) },
+        document: { querySelectorAll: () => [] },
+        downloadBtn: {}, formatHint: {}, pixelSize: {}, saveSettings() {},
+    });
+    vm.runInContext(
+        section('const FORMAT_HINTS', 'const TYPE_LABELS') +
+        section('function restoreSettings(', 'function getHistory('),
+        sandbox,
+    );
+    for (const format of [42, {}, ['svg'], 'bogus', 'toString']) {
+        saved = { format };
+        sandbox.restoreSettings();
+        sandbox.setSelectedFormat(sandbox.selectedFormat);
+        assert.equal(sandbox.downloadBtn.textContent, 'Herunterladen (PNG)');
+        assert.equal(sandbox.pixelSize.disabled, false);
+    }
+    saved = { format: 'svg' };
+    sandbox.restoreSettings();
+    sandbox.setSelectedFormat(sandbox.selectedFormat);
+    assert.equal(sandbox.downloadBtn.textContent, 'Herunterladen (SVG)');
+    assert.equal(sandbox.pixelSize.disabled, true);
+});
+
+test('preview distinguishes QR capacity overflow from rendering failures', () => {
+    let payload = 'A'.repeat(4296);
+    let status;
+    const sandbox = vm.createContext({
+        getInputResult: () => ({ payload }),
+        getRenderOptions: () => ({}), effectiveEcc: () => 'M',
+        createQRMatrix: encoder.createQRMatrix,
+        renderToCanvas() { throw new Error('Canvas unavailable'); },
+        setExportEnabled() {}, renderGhostPreview() {},
+        setStatus: (...value) => { status = value; },
+    });
+    vm.runInContext(section('function renderPreview()', 'function scheduleRender()'), sandbox);
+    sandbox.renderPreview();
+    assert.equal(status[1], 'Zu viele Daten');
+    payload = 'Kleiner QR-Code';
+    sandbox.renderPreview();
+    assert.equal(status[1], 'Vorschau fehlgeschlagen');
+});

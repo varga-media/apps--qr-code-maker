@@ -1129,7 +1129,12 @@ function renderPreview() {
         }
     } catch (err) {
         renderGhostPreview();
-        setStatus('warn', 'Zu viele Daten', 'Der Inhalt ist zu lang fuer einen QR-Code - kuerze den Text.');
+        // The bundled QR encoder throws a string when the payload exceeds its capacity.
+        if (typeof err === 'string' && err.startsWith('code length overflow.')) {
+            setStatus('warn', 'Zu viele Daten', 'Der Inhalt ist zu lang fuer einen QR-Code - kuerze den Text.');
+        } else {
+            setStatus('warn', 'Vorschau fehlgeschlagen', 'Der QR-Code konnte nicht erstellt werden.');
+        }
     }
 }
 
@@ -1387,7 +1392,9 @@ function restoreSettings() {
     if (typeof saved.useBadge === 'boolean') useBadge.checked = saved.useBadge;
     if (saved.colorMode) setColorMode(saved.colorMode, { silent: true });
     if (saved.preset) currentPreset = saved.preset;
-    if (saved.format) selectedFormat = saved.format;
+    if (typeof saved.format === 'string' && Object.hasOwn(FORMAT_HINTS, saved.format)) {
+        selectedFormat = saved.format;
+    }
     suppressPersist = false;
 }
 
