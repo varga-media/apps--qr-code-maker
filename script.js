@@ -75,6 +75,8 @@ const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
 const MAX_IMAGE_DIMENSION = 4096; // px
 const MAX_IMAGE_PIXELS = 8_000_000;
 const MAX_QR_TEXT_LENGTH = 4296;
+const RADIAL_GRADIENT_INNER = 0.1;
+const RADIAL_GRADIENT_OUTER = 0.65;
 const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 const HISTORY_KEY = 'qr-maker-export-history';
 const SETTINGS_KEY = 'qr-maker-settings-v2';
@@ -173,11 +175,7 @@ function sanitizeInput(text) {
 }
 
 function escapeWifiField(value) {
-    return value
-        .replace(/\\/g, '\\\\')
-        .replace(/;/g, '\\;')
-        .replace(/:/g, '\\:')
-        .replace(/"/g, '\\"');
+    return value.replace(/[\\;,:"]/g, char => '\\' + char);
 }
 
 function escapeVCardField(value) {
@@ -462,12 +460,12 @@ function getTextInput() {
 }
 
 function getWifiInput() {
-    const ssid = wifiSsid.value.trim();
+    const ssid = wifiSsid.value;
     if (!ssid) return { payload: null, hint: 'Gib einen Netzwerknamen (SSID) ein.' };
-    const escapedSsid = escapeWifiField(ssid);
-    const escapedPassword = escapeWifiField(wifiPassword.value);
+    const security = wifiSecurity.value;
+    const password = security === 'nopass' ? '' : `P:${escapeWifiField(wifiPassword.value)};`;
     const hidden = wifiHidden.checked ? 'true' : 'false';
-    return { payload: `WIFI:T:${wifiSecurity.value};S:${escapedSsid};P:${escapedPassword};H:${hidden};;` };
+    return { payload: `WIFI:T:${security};S:${escapeWifiField(ssid)};${password}H:${hidden};;` };
 }
 
 function getEmailInput() {
@@ -569,9 +567,8 @@ function getRenderOptions() {
         outputSize: parseInt(pixelSize.value, 10),
         quietZone: parseInt(quietZone.value, 10),
         moduleScale: parseInt(moduleScale.value, 10) / 100,
-        logoEnabled: logoEnabled.checked,
+        logo: logoEnabled.checked ? uploadedLogo : null,
         logoSize: parseInt(logoSize.value, 10) / 100,
-        logoSrc: uploadedLogo ? uploadedLogo.src : null,
         useBadge: useBadge.checked,
         badgeText: sanitizeInput(badgeText.value.trim()).slice(0, 6) || 'QR'
     };
@@ -607,7 +604,10 @@ function getModuleFill(ctx, size, options) {
     if (!options.useGradient) return options.fgColor;
 
     if (options.gradientType === 'radial') {
-        const gradient = ctx.createRadialGradient(size * 0.5, size * 0.5, size * 0.1, size * 0.5, size * 0.5, size * 0.65);
+        const center = size / 2;
+        const gradient = ctx.createRadialGradient(
+            center, center, size * RADIAL_GRADIENT_INNER, center, center, size * RADIAL_GRADIENT_OUTER,
+        );
         gradient.addColorStop(0, options.gradientColor);
         gradient.addColorStop(1, options.fgColor);
         return gradient;
@@ -626,23 +626,28 @@ function paintLightArea(ctx, x, y, width, height, radius, options) {
     ctx.restore();
 }
 
-// Freizuhaltende Mitte-Zone (Badge/Logo-Matte) in Pixelkoordinaten.
-// Module, die diese Zone schneiden, werden uebersprungen statt von der
-// weissen Matte angeschnitten zu werden.
-function getCenterClearRect(actualSize, options, logoAspect) {
-    const hasLogo = options.logoEnabled && options.logoSrc;
-    if (!hasLogo && !options.useBadge) return null;
-    const targetSize = actualSize * options.logoSize;
-    const padding = Math.max(8, actualSize * 0.018);
-    const w = targetSize + padding * 2;
-    const h = (hasLogo && logoAspect) ? targetSize * logoAspect + padding * 2 : w;
-    return { x: (actualSize - w) / 2, y: (actualSize - h) / 2, w, h };
+function getCenterDecoration(size, { logo, logoSize, useBadge }) {
+    if (!logo && !useBadge) return null;
+    const targetSize = size * logoSize;
+    const sourceWidth = logo?.naturalWidth ?? 1;
+    const sourceHeight = logo?.naturalHeight ?? 1;
+    const longestSide = Math.max(sourceWidth, sourceHeight);
+    const width = targetSize * (sourceWidth / longestSide);
+    const height = targetSize * (sourceHeight / longestSide);
+    const x = (size - width) / 2;
+    const y = (size - height) / 2;
+    const padding = Math.max(8, size * 0.018);
+    return {
+        x, y, width, height,
+        matte: { x: x - padding, y: y - padding, width: width + padding * 2, height: height + padding * 2 },
+        radius: Math.max(10, size * 0.035),
+    };
 }
 
 function cellIntersectsRect(x, y, cellSize, rect) {
     return Boolean(rect)
-        && x + cellSize > rect.x && x < rect.x + rect.w
-        && y + cellSize > rect.y && y < rect.y + rect.h;
+        && x + cellSize > rect.x && x < rect.x + rect.width
+        && y + cellSize > rect.y && y < rect.y + rect.height;
 }
 
 function isFinderZone(row, col, moduleCount) {
@@ -706,40 +711,23 @@ function drawFinderPatterns(ctx, moduleCount, cellSize, offset, fillStyle, optio
     drawFinderShape(ctx, offset, last, finderSize, options.finderStyle, fillStyle, options);
 }
 
-function drawCenterDecoration(ctx, actualSize, options) {
-    const targetSize = actualSize * options.logoSize;
-    const centerX = actualSize / 2;
-    const centerY = actualSize / 2;
-    const padding = Math.max(8, actualSize * 0.018);
-    const matSize = targetSize + padding * 2;
-    const matX = centerX - matSize / 2;
-    const matY = centerY - matSize / 2;
-    const radius = Math.max(10, actualSize * 0.035);
-
-    if (options.logoEnabled && uploadedLogo) {
-        const aspect = uploadedLogo.height / uploadedLogo.width;
-        const logoW = targetSize;
-        const logoH = targetSize * aspect;
-        const logoX = centerX - logoW / 2;
-        const logoY = centerY - logoH / 2;
-
-        paintLightArea(ctx, logoX - padding, logoY - padding, logoW + padding * 2, logoH + padding * 2, radius, options);
-        ctx.drawImage(uploadedLogo, logoX, logoY, logoW, logoH);
+function drawCenterDecoration(ctx, actualSize, options, decoration) {
+    if (!decoration) return;
+    const { x, y, width, height, matte, radius } = decoration;
+    paintLightArea(ctx, matte.x, matte.y, matte.width, matte.height, radius, options);
+    if (options.logo) {
+        ctx.drawImage(options.logo, x, y, width, height);
         return;
     }
 
-    if (!options.useBadge) return;
-
     ctx.save();
-    paintLightArea(ctx, matX, matY, matSize, matSize, radius, options);
-    const badgeFill = getModuleFill(ctx, actualSize, options);
-    ctx.fillStyle = badgeFill;
-    fillRoundedRect(ctx, centerX - targetSize / 2, centerY - targetSize / 2, targetSize, targetSize, radius);
+    ctx.fillStyle = getModuleFill(ctx, actualSize, options);
+    fillRoundedRect(ctx, x, y, width, height, radius);
     ctx.fillStyle = '#ffffff';
-    ctx.font = `700 ${Math.max(14, Math.floor(targetSize * 0.28))}px Outfit, Arial, sans-serif`;
+    ctx.font = `700 ${Math.max(14, Math.floor(width * 0.28))}px Outfit, Arial, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(options.badgeText, centerX, centerY);
+    ctx.fillText(options.badgeText, actualSize / 2, actualSize / 2);
     ctx.restore();
 }
 
@@ -766,8 +754,8 @@ function renderToCanvas(qr, options) {
     const fillStyle = getModuleFill(ctx, actualSize, options);
     ctx.fillStyle = fillStyle;
 
-    const logoAspect = uploadedLogo ? uploadedLogo.height / uploadedLogo.width : null;
-    const clearRect = getCenterClearRect(actualSize, options, logoAspect);
+    const decoration = getCenterDecoration(actualSize, options);
+    const clearRect = decoration?.matte;
 
     for (let row = 0; row < moduleCount; row++) {
         for (let col = 0; col < moduleCount; col++) {
@@ -780,7 +768,7 @@ function renderToCanvas(qr, options) {
     }
 
     drawFinderPatterns(ctx, moduleCount, cellSize, offset, fillStyle, options);
-    drawCenterDecoration(ctx, actualSize, options);
+    drawCenterDecoration(ctx, actualSize, options, decoration);
 
     return { canvas, ctx, actualSize };
 }
@@ -839,28 +827,36 @@ function svgFinder(x, y, size, options, fill) {
     ].join('');
 }
 
+function svgGradient(size, options) {
+    if (!options.useGradient) return '';
+    const radial = options.gradientType === 'radial';
+    const element = radial ? 'radialGradient' : 'linearGradient';
+    const coordinates = radial
+        ? `cx="${size / 2}" cy="${size / 2}" r="${trimNumber(size * RADIAL_GRADIENT_OUTER)}"`
+        : `x1="0" y1="0" x2="${size}" y2="${size}"`;
+    const start = radial ? RADIAL_GRADIENT_INNER / RADIAL_GRADIENT_OUTER : 0;
+    return `<defs><${element} id="qrGradient" gradientUnits="userSpaceOnUse" ${coordinates}>` +
+        `<stop offset="${start}" stop-color="${options.gradientColor}"/>` +
+        `<stop offset="100%" stop-color="${options.fgColor}"/></${element}></defs>`;
+}
+
 function buildSvg(qr, options) {
     const moduleCount = qr.getModuleCount();
     const size = options.outputSize;
     const cellSize = size / (moduleCount + options.quietZone * 2);
     const offset = options.quietZone * cellSize;
     const fill = options.useGradient ? 'url(#qrGradient)' : options.fgColor;
-    const defs = options.useGradient
-        ? options.gradientType === 'radial'
-            ? `<defs><radialGradient id="qrGradient" cx="50%" cy="50%" r="65%"><stop offset="0%" stop-color="${options.gradientColor}"/><stop offset="100%" stop-color="${options.fgColor}"/></radialGradient></defs>`
-            : `<defs><linearGradient id="qrGradient" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${options.gradientColor}"/><stop offset="100%" stop-color="${options.fgColor}"/></linearGradient></defs>`
-        : '';
-
     const parts = [
         `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="Generierter QR-Code">`,
-        defs
+        svgGradient(size, options)
     ];
 
     if (!options.transparentBackground) {
         parts.push(svgRect(0, 0, size, size, 0, options.bgColor));
     }
 
-    const clearRect = getCenterClearRect(size, options, null);
+    const decoration = getCenterDecoration(size, options);
+    const clearRect = decoration?.matte;
 
     for (let row = 0; row < moduleCount; row++) {
         for (let col = 0; col < moduleCount; col++) {
@@ -878,21 +874,17 @@ function buildSvg(qr, options) {
     parts.push(svgFinder(last, offset, finderSize, options, fill));
     parts.push(svgFinder(offset, last, finderSize, options, fill));
 
-    const targetSize = size * options.logoSize;
-    const center = size / 2;
-    const padding = Math.max(8, size * 0.018);
-    const radius = Math.max(10, size * 0.035);
-    const light = options.transparentBackground ? '#ffffff' : options.bgColor;
-
-    if (options.logoEnabled && options.logoSrc) {
-        const mat = targetSize + padding * 2;
-        parts.push(svgRect(center - mat / 2, center - mat / 2, mat, mat, radius, light));
-        parts.push(`<image href="${escapeXml(options.logoSrc)}" x="${trimNumber(center - targetSize / 2)}" y="${trimNumber(center - targetSize / 2)}" width="${trimNumber(targetSize)}" height="${trimNumber(targetSize)}" preserveAspectRatio="xMidYMid meet"/>`);
-    } else if (options.useBadge) {
-        const mat = targetSize + padding * 2;
-        parts.push(svgRect(center - mat / 2, center - mat / 2, mat, mat, radius, light));
-        parts.push(svgRect(center - targetSize / 2, center - targetSize / 2, targetSize, targetSize, radius, fill));
-        parts.push(`<text x="${center}" y="${center}" text-anchor="middle" dominant-baseline="middle" fill="#ffffff" font-family="Outfit, Arial, sans-serif" font-size="${Math.max(14, Math.floor(targetSize * 0.28))}" font-weight="700">${escapeXml(options.badgeText)}</text>`);
+    if (decoration) {
+        const { x, y, width, height, matte, radius } = decoration;
+        const light = options.transparentBackground ? '#ffffff' : options.bgColor;
+        parts.push(svgRect(matte.x, matte.y, matte.width, matte.height, radius, light));
+        if (options.logo) {
+            parts.push(`<image href="${escapeXml(options.logo.src)}" x="${trimNumber(x)}" y="${trimNumber(y)}" width="${trimNumber(width)}" height="${trimNumber(height)}" preserveAspectRatio="xMidYMid meet"/>`);
+        } else {
+            const center = size / 2;
+            parts.push(svgRect(x, y, width, height, radius, fill));
+            parts.push(`<text x="${center}" y="${center}" text-anchor="middle" dominant-baseline="middle" fill="#ffffff" font-family="Outfit, Arial, sans-serif" font-size="${Math.max(14, Math.floor(width * 0.28))}" font-weight="700">${escapeXml(options.badgeText)}</text>`);
+        }
     }
 
     parts.push('</svg>');
@@ -1060,7 +1052,7 @@ function runScanCheck(payload, options, ecc) {
         warnings.push('Kontrast ist gering - waehle einen dunkleren Vordergrund oder helleren Hintergrund.');
     }
 
-    if (options.logoEnabled && options.logoSrc) {
+    if (options.logo) {
         const coverage = options.logoSize * options.logoSize * 100;
         if (coverage > ECC_CAPACITY[ecc] * 0.6) {
             warnings.push('Logo verdeckt viel Flaeche - verkleinere das Logo oder erhoehe die Fehlerkorrektur.');
@@ -1159,9 +1151,8 @@ function renderPresetThumb(canvasHost, preset) {
             outputSize: 96,
             quietZone: 2,
             moduleScale: 0.92,
-            logoEnabled: false,
+            logo: null,
             logoSize: 0.2,
-            logoSrc: null,
             useBadge: false,
             badgeText: 'QR'
         });

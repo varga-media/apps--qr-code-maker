@@ -47,6 +47,93 @@ test('an independent offline scanner reads the generated UTF-8 symbol', t => {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('Wi-Fi payloads preserve the SSID and omit credentials for open networks', () => {
+    const form = vm.createContext({
+        wifiSsid: { value: ' A;B,C:D"E\\F ' },
+        wifiPassword: { value: ' sample;key,123 ' },
+        wifiSecurity: { value: 'WPA' },
+        wifiHidden: { checked: true },
+    });
+    vm.runInContext(
+        section('function escapeWifiField(', 'function escapeVCardField(') +
+        section('function getWifiInput(', 'function getEmailInput('),
+        form,
+    );
+    assert.equal(form.getWifiInput().payload, String.raw`WIFI:T:WPA;S: A\;B\,C\:D\"E\\F ;P: sample\;key\,123 ;H:true;;`);
+
+    form.wifiSecurity.value = 'nopass';
+    assert.equal(form.getWifiInput().payload, String.raw`WIFI:T:nopass;S: A\;B\,C\:D\"E\\F ;H:true;;`);
+
+    form.wifiSsid.value = '';
+    assert.equal(form.getWifiInput().payload, null);
+});
+
+const exportSource = section('const MAX_FILE_SIZE', 'const STYLE_PRESETS') +
+    section('function sanitizeInput(', '// --- File Upload Validation') +
+    section('function getRenderOptions(', 'function hexToRgb(');
+const exportOptions = {
+    outputSize: 290, quietZone: 4, fgColor: '#112233', bgColor: '#ffffff',
+    qrStyle: 'square', finderStyle: 'square', moduleScale: 1, useBadge: false,
+};
+
+test('PNG and SVG fit wide and tall logos and clear only the matching center modules', () => {
+    const moduleRects = [], images = [];
+    const ctx = {
+        clearRect() {}, save() {}, restore() {}, beginPath() {}, closePath() {},
+        moveTo() {}, lineTo() {}, quadraticCurveTo() {}, fill() {},
+        fillRect(...rect) { moduleRects.push(rect); },
+        drawImage(...args) { images.push(args); },
+    };
+    const values = {
+        fgColor: '#112233', bgColor: '#ffffff', gradientColor: '#556677', gradientType: 'linear',
+        qrStyle: 'square', finderStyle: 'square', pixelSize: '290', quietZone: '4',
+        moduleScale: '100', logoSize: '20', badgeText: '',
+    };
+    const renderers = vm.createContext({
+        ...Object.fromEntries(Object.entries(values).map(([field, value]) => [field, { value }])),
+        colorMode: 'transparent', logoEnabled: { checked: true }, useBadge: { checked: false },
+        document: { createElement: () => ({ getContext: () => ctx, setAttribute() {} }) },
+    });
+    vm.runInContext(exportSource, renderers);
+    const qr = { getModuleCount: () => 21, isDark: () => true };
+    for (const [naturalWidth, naturalHeight, expected, outside] of [
+        [100, 25, [116, 137.75, 58, 14.5], [140, 110]],
+        [25, 100, [137.75, 116, 14.5, 58], [110, 140]],
+    ]) {
+        const logo = {
+            src: 'data:image/png;base64,fixture', naturalWidth, naturalHeight,
+            width: naturalWidth, height: naturalHeight,
+        };
+        renderers.uploadedLogo = logo;
+        const options = renderers.getRenderOptions();
+        moduleRects.length = 0;
+        images.length = 0;
+        renderers.renderToCanvas(qr, options);
+        assert.deepEqual(images, [[logo, ...expected]]);
+        assert.ok(moduleRects.some(([x, y]) => x === outside[0] && y === outside[1]));
+        assert.ok(!moduleRects.some(([x, y]) => x === 140 && y === 140));
+
+        const [x, y, width, height] = expected;
+        const svg = renderers.buildSvg(qr, options);
+        assert.ok(svg.includes(`<image href="${logo.src}" x="${x}" y="${y}" width="${width}" height="${height}"`));
+        assert.ok(svg.includes(`<rect x="${outside[0]}" y="${outside[1]}" width="10" height="10" fill="#112233"/>`));
+        assert.ok(!svg.includes('<rect x="140" y="140" width="10" height="10"'));
+    }
+});
+
+test('SVG gradients use the same image-wide coordinates as the canvas', () => {
+    const renderers = vm.createContext();
+    vm.runInContext(exportSource, renderers);
+    const qr = encoder.createQRMatrix('gradient fixture', 'M');
+    const options = { ...exportOptions, gradientColor: '#556677', useGradient: true };
+    const linear = renderers.buildSvg(qr, { ...options, gradientType: 'linear' });
+    assert.match(linear.match(/<linearGradient[^>]*>/)[0], /gradientUnits="userSpaceOnUse"[^>]*x1="0" y1="0" x2="290" y2="290"/);
+    const radial = renderers.buildSvg(qr, { ...options, gradientType: 'radial' });
+    assert.match(radial.match(/<radialGradient[^>]*>/)[0], /gradientUnits="userSpaceOnUse"[^>]*cx="145" cy="145" r="188\.5"/);
+    const start = Number(radial.match(/<stop offset="([\d.]+)"/)[1]);
+    assert.ok(Math.abs(start * 188.5 - 29) < 0.001);
+});
+
 test('pending and failed renders cannot export a previous snapshot', () => {
     const enabled = [];
     let pending, input = { payload: 'new' };
