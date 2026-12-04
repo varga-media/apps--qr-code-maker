@@ -532,12 +532,14 @@ function getInputResult() {
 
 // Version 40 capacity for a single byte-mode segment, including the mode and length overhead.
 const QR_BYTE_LIMITS = new Map([['L', 2953], ['M', 2331], ['Q', 1663], ['H', 1273]]);
+const QR_BADGE_MIN_VERSION = 5;
+const QR_BADGE_VERSION_BYTE_LIMITS = { L: 106, M: 84, Q: 60, H: 44 };
 const qrTextEncoder = new TextEncoder();
 qrcode.stringToBytes = value => qrTextEncoder.encode(value);
 
 class QrCapacityError extends RangeError {}
 
-function prepareQrSymbol(text, ecc) {
+function prepareQrSymbol(text, ecc, withBadge = false) {
     const limit = QR_BYTE_LIMITS.get(ecc);
     if (!limit) throw new RangeError('Ungueltige Fehlerkorrekturstufe.');
     // UTF-8 needs at least one byte per UTF-16 code unit.
@@ -546,7 +548,11 @@ function prepareQrSymbol(text, ecc) {
         throw new QrCapacityError(`Maximal ${limit} UTF-8-Bytes bei Fehlerkorrektur ${ecc}. Kuerze den Inhalt.`);
     }
     const payload = wellFormedText(text);
-    const qr = qrcode(0, ecc);
+    // Compact symbols need extra codewords to recover from the modules the badge covers.
+    const version = withBadge && bytes.length <= QR_BADGE_VERSION_BYTE_LIMITS[ecc]
+        ? QR_BADGE_MIN_VERSION
+        : 0;
+    const qr = qrcode(version, ecc);
     qr.addData(payload, 'Byte');
     qr.make();
     return { qr, payload, byteLength: bytes.length };
@@ -1103,7 +1109,7 @@ function renderPreview() {
 
         const options = getRenderOptions();
         const ecc = effectiveEcc();
-        const { qr, payload, byteLength } = prepareQrSymbol(result.payload, ecc);
+        const { qr, payload, byteLength } = prepareQrSymbol(result.payload, ecc, options.useBadge && !options.logo);
         const { canvas } = renderToCanvas(qr, options);
         const warnings = runScanCheck(byteLength, options, ecc);
         qrcodeDiv.innerHTML = '';
@@ -1315,7 +1321,9 @@ function updateTypeSuggestion() {
         suggestionTarget = null;
         return;
     }
-    suggestionTarget = { ...match, value };
+    // The email form cannot round-trip headers, escaped addresses or recipient lists.
+    const target = match.target === 'email' && /[?%,]/.test(value) ? 'more' : match.target;
+    suggestionTarget = { target, value };
     typeSuggestionText.textContent = match.label;
     typeSuggestion.hidden = false;
 }
@@ -1326,7 +1334,9 @@ function applyTypeSuggestion() {
     if (target === 'phone') {
         phoneNumber.value = value.replace(/^tel:/i, '');
     } else if (target === 'email') {
-        emailTo.value = value.replace(/^mailto:/i, '').split('?')[0];
+        emailTo.value = value.replace(/^mailto:/i, '');
+        emailSubject.value = '';
+        emailBody.value = '';
     } else {
         customPayload.value = value;
     }

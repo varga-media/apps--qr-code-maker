@@ -54,6 +54,18 @@ test('QR enforces the version 40 byte limit at each error-correction level', () 
     assert.throws(() => createMatrix('\ud800'.repeat(778)), /2331 UTF-8-Bytes/);
 });
 
+test('compact QR symbols have enough modules for a center badge without lowering byte capacity', () => {
+    for (const [ecc, limit] of Object.entries({ L: 106, M: 84, Q: 60, H: 44 })) {
+        assert.equal(createMatrix('hello', ecc).getModuleCount(), 21);
+        assert.equal(encoder.prepareQrSymbol('hello', ecc, true).qr.getModuleCount(), 37);
+        const payload = 'é'.repeat(limit / 2);
+        const atLimit = encoder.prepareQrSymbol(payload, ecc, true);
+        assert.equal(atLimit.byteLength, limit);
+        assert.equal(atLimit.qr.getModuleCount(), 37);
+        assert.equal(encoder.prepareQrSymbol(payload + 'x', ecc, true).qr.getModuleCount(), 41);
+    }
+});
+
 test('structured payloads escape separators and normalize malformed Unicode', () => {
     const field = value => ({ value });
     const sandbox = vm.createContext({
@@ -72,6 +84,52 @@ test('structured payloads escape separators and normalize malformed Unicode', ()
     assert.equal(sandbox.getEmailInput().payload, 'mailto:name%40example.com?subject=A%20%26%20B&body=%EF%BF%BDx');
     sandbox.emailBody.value = '€'.repeat(260);
     assert.throws(() => createMatrix(sandbox.getEmailInput().payload), /2331 UTF-8-Bytes/);
+});
+
+function takeMailtoSuggestion(value) {
+    const sandbox = vm.createContext({
+        qrText: { value },
+        emailTo: { value: 'old@example.com' },
+        emailSubject: { value: 'Old subject' },
+        emailBody: { value: 'Old body' },
+        customPayload: { value: '' },
+        typeSuggestion: {},
+        typeSuggestionText: {},
+        document: { querySelector: selector => ({ dataset: { tab: selector.split('"')[1] } }) },
+        activateTab: tab => { sandbox.currentTab = tab.dataset.tab; },
+        updateCharacterCount() {},
+    });
+    vm.runInContext(
+        serializers + section('// --- QR Code Input Extraction ---', '// --- QR Code Rendering ---') +
+        section('// --- Type Auto-Detection', '// --- Settings Persistence'), sandbox,
+    );
+    sandbox.updateTypeSuggestion();
+    assert.equal(sandbox.typeSuggestion.hidden, false);
+    sandbox.applyTypeSuggestion();
+    return sandbox;
+}
+
+test('taking over a mailto link preserves headers, escaped addresses and multiple recipients', () => {
+    for (const value of [
+        'mailto:name@example.com?subject=Caf%C3%A9%20%26%20Tea&body=One%0D%0ATwo&cc=other@example.com',
+        'MAILTO:label%2Btest@example.com',
+        'mailto:first@example.com,second@example.com',
+    ]) {
+        const sandbox = takeMailtoSuggestion(value);
+        assert.equal(sandbox.currentTab, 'more');
+        const { qr, payload } = encoder.prepareQrSymbol(sandbox.getInputResult().payload, 'M');
+        assert.equal(payload, value);
+        assert.ok(qr.getModuleCount() > 0);
+    }
+});
+
+test('a bare mailto suggestion replaces the old email rather than adding its subject or body', () => {
+    const sandbox = takeMailtoSuggestion('mailto:name@example.com');
+    assert.equal(sandbox.currentTab, 'email');
+    assert.equal(sandbox.emailTo.value, 'name@example.com');
+    assert.equal(sandbox.emailSubject.value, '');
+    assert.equal(sandbox.emailBody.value, '');
+    assert.equal(sandbox.getInputResult().payload, 'mailto:name%40example.com');
 });
 
 test('Wi-Fi keeps SSID whitespace and omits the password for open networks', () => {
