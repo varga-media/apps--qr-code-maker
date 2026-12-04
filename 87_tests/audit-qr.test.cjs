@@ -204,3 +204,28 @@ test('styled EPS exports retain continuous finder patterns at print resolution',
         assert.equal(decoder.stdout, value + '\n');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+const wifiInput = (ssid, password, security, hidden = false) => {
+    const sandbox = vm.createContext({
+        wifiSsid: { value: ssid },
+        wifiPassword: { value: password },
+        wifiSecurity: { value: security },
+        wifiHidden: { checked: hidden },
+    });
+    vm.runInContext(
+        section('function escapeWifiField(', 'function escapeVCardField(') +
+        section('function getWifiInput(', 'function getEmailInput('), sandbox,
+    );
+    return sandbox.getWifiInput().payload;
+};
+
+test('WLAN payload preserves significant spaces in the SSID and password', () => {
+    assert.equal(wifiInput(' Guest;Lab ', ' secret ', 'WPA', true),
+        'WIFI:T:WPA;S: Guest\\;Lab ;P: secret ;H:true;;');
+    assert.equal(wifiInput('', 'secret', 'WPA'), null);
+});
+
+test('open WLAN payload omits a password left over from a protected network', () => {
+    assert.equal(wifiInput('Guest', 'previous-password', 'nopass'),
+        'WIFI:T:nopass;S:Guest;H:false;;');
+});

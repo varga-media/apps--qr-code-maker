@@ -462,12 +462,13 @@ function getTextInput() {
 }
 
 function getWifiInput() {
-    const ssid = wifiSsid.value.trim();
+    const ssid = wifiSsid.value;
     if (!ssid) return { payload: null, hint: 'Gib einen Netzwerknamen (SSID) ein.' };
     const escapedSsid = escapeWifiField(ssid);
-    const escapedPassword = escapeWifiField(wifiPassword.value);
+    const security = wifiSecurity.value;
+    const passwordField = security === 'nopass' ? '' : `P:${escapeWifiField(wifiPassword.value)};`;
     const hidden = wifiHidden.checked ? 'true' : 'false';
-    return { payload: `WIFI:T:${wifiSecurity.value};S:${escapedSsid};P:${escapedPassword};H:${hidden};;` };
+    return { payload: `WIFI:T:${security};S:${escapedSsid};${passwordField}H:${hidden};;` };
 }
 
 function getEmailInput() {
