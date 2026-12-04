@@ -10,6 +10,37 @@ const source = fs.readFileSync(path.join(__dirname, '../script.js'), 'utf8');
 const lib = fs.readFileSync(path.join(__dirname, '../vendor/qrcode.min.js'), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
 
+function wifiInput(ssid, security, password = '') {
+    const sandbox = vm.createContext({
+        wifiSsid: { value: ssid },
+        wifiSecurity: { value: security },
+        wifiPassword: { value: password },
+        wifiHidden: { checked: false },
+    });
+    vm.runInContext(
+        section('function escapeWifiField(', 'function escapeVCardField(') +
+        section('function getWifiInput(', 'function getEmailInput('),
+        sandbox,
+    );
+    return sandbox.getWifiInput();
+}
+
+test('a whitespace-only Wi-Fi SSID produces a hint and no payload', () => {
+    const { payload, hint } = wifiInput('   ', 'WPA');
+    assert.equal(payload, null);
+    assert.match(hint, /SSID/);
+});
+
+test('an open Wi-Fi network omits the password field even with a retained password', () => {
+    assert.equal(wifiInput('OpenNetwork', 'nopass', 'old password').payload,
+        'WIFI:T:nopass;S:OpenNetwork;H:false;;');
+});
+
+test('a secured Wi-Fi network retains SSID edge spaces and escapes delimiters', () => {
+    assert.equal(wifiInput(' My;Network ', 'WPA', 'pass:word').payload,
+        'WIFI:T:WPA;S: My\\;Network ;P:pass\\:word;H:false;;');
+});
+
 const encoder = vm.createContext({ TextEncoder });
 vm.runInContext(lib + '\n' + section('function createQRMatrix', 'function effectiveEcc'), encoder);
 const matrix = value => {
