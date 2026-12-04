@@ -498,17 +498,19 @@ function getVCardInput() {
     const first = vcardFirst.value.trim();
     const last = vcardLast.value.trim();
     const fullName = [first, last].filter(Boolean).join(' ');
-    if (!fullName && !vcardPhone.value.trim() && !vcardEmail.value.trim()) {
+    const phone = vcardPhone.value.trim();
+    const email = vcardEmail.value.trim();
+    if (!fullName && !phone && !email) {
         return { payload: null, hint: 'Gib mindestens Name, Telefon oder E-Mail ein.' };
     }
     const payload = [
         'BEGIN:VCARD',
         'VERSION:3.0',
         `N:${escapeVCardField(last)};${escapeVCardField(first)};;;`,
-        `FN:${escapeVCardField(fullName || vcardOrg.value.trim() || vcardEmail.value.trim())}`,
+        `FN:${escapeVCardField(fullName || vcardOrg.value.trim() || email || phone)}`,
         vcardOrg.value.trim() ? `ORG:${escapeVCardField(vcardOrg.value.trim())}` : '',
-        vcardPhone.value.trim() ? `TEL:${escapeVCardField(vcardPhone.value.trim())}` : '',
-        vcardEmail.value.trim() ? `EMAIL:${escapeVCardField(vcardEmail.value.trim())}` : '',
+        phone ? `TEL:${escapeVCardField(phone)}` : '',
+        email ? `EMAIL:${escapeVCardField(email)}` : '',
         vcardUrl.value.trim() ? `URL:${escapeVCardField(vcardUrl.value.trim())}` : '',
         'END:VCARD'
     ].filter(Boolean).join('\n');
@@ -1304,7 +1306,9 @@ const PAYLOAD_PATTERNS = [
     { re: /^SMSTO:/i, label: 'SMS-Code erkannt', target: 'more' },
     { re: /^geo:/i, label: 'Geo-Koordinaten erkannt', target: 'more' },
     { re: /^tel:/i, label: 'Telefonnummer erkannt', target: 'phone' },
-    { re: /^mailto:/i, label: 'E-Mail-Link erkannt', target: 'email' }
+    // The email form accepts one plain recipient. Preserve other mailto URIs verbatim.
+    { re: /^mailto:[a-z0-9._+-]+@[a-z0-9.-]+$/i, label: 'E-Mail-Link erkannt', target: 'email' },
+    { re: /^mailto:/i, label: 'E-Mail-Link erkannt', target: 'more' }
 ];
 
 let suggestionTarget = null;
@@ -1328,7 +1332,7 @@ function applyTypeSuggestion() {
     if (target === 'phone') {
         phoneNumber.value = value.replace(/^tel:/i, '');
     } else if (target === 'email') {
-        emailTo.value = value.replace(/^mailto:/i, '').split('?')[0];
+        emailTo.value = value.replace(/^mailto:/i, '');
     } else {
         customPayload.value = value;
     }

@@ -204,3 +204,57 @@ test('styled EPS exports retain continuous finder patterns at print resolution',
         assert.equal(decoder.stdout, value + '\n');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('mail link suggestions preserve encoded recipients and query fields', () => {
+    const field = () => ({ value: '' });
+    const sandbox = vm.createContext({
+        qrText: field(), emailTo: field(), customPayload: field(),
+        typeSuggestion: {}, typeSuggestionText: {}, updateCharacterCount() {},
+        document: { querySelector: selector => selector },
+        activateTab: selector => { sandbox.activeTab = selector; },
+    });
+    vm.runInContext(
+        section('const PAYLOAD_PATTERNS', '// --- Settings Persistence'),
+        sandbox,
+    );
+    for (const uri of [
+        'mailto:team@example.com?subject=Hello%20there&body=Line%201%0D%0ALine%202&cc=ops@example.com',
+        'mailto:team%2Bqr@example.com',
+        'mailto:?subject=Hello',
+    ]) {
+        sandbox.qrText.value = uri;
+        sandbox.updateTypeSuggestion();
+        sandbox.applyTypeSuggestion();
+        assert.equal(sandbox.activeTab, '.tab[data-tab="more"]');
+        assert.equal(sandbox.customPayload.value, uri);
+        assert.equal(sandbox.qrText.value, '');
+    }
+
+    sandbox.qrText.value = 'mailto:team@example.com';
+    sandbox.updateTypeSuggestion();
+    sandbox.applyTypeSuggestion();
+    assert.equal(sandbox.activeTab, '.tab[data-tab="email"]');
+    assert.equal(sandbox.emailTo.value, 'team@example.com');
+});
+
+test('phone-only vCards have a formatted name', () => {
+    const field = (value = '') => ({ value });
+    const sandbox = vm.createContext({
+        vcardFirst: field(), vcardLast: field(), vcardOrg: field(),
+        vcardPhone: field('  +43 660 1234567  '), vcardEmail: field(), vcardUrl: field(),
+    });
+    vm.runInContext(
+        section('function escapeVCardField', 'function normalizePaypalHandle') +
+        section('function getVCardInput', 'function getPaypalInput'),
+        sandbox,
+    );
+    const lines = () => sandbox.getVCardInput().payload.split(/\r?\n/);
+    assert.ok(lines().includes('TEL:+43 660 1234567'));
+    assert.ok(lines().includes('FN:+43 660 1234567'));
+    sandbox.vcardEmail.value = 'team@example.com';
+    assert.ok(lines().includes('FN:team@example.com'));
+    sandbox.vcardOrg.value = 'Example Ltd';
+    assert.ok(lines().includes('FN:Example Ltd'));
+    sandbox.vcardFirst.value = 'Ada';
+    assert.ok(lines().includes('FN:Ada'));
+});
