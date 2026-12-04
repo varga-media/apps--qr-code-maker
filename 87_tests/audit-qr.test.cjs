@@ -204,3 +204,44 @@ test('styled EPS exports retain continuous finder patterns at print resolution',
         assert.equal(decoder.stdout, value + '\n');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('email QR generation requires a valid recipient', () => {
+    const sandbox = vm.createContext({
+        emailTo: { value: '', validity: { typeMismatch: false } },
+        emailSubject: { value: 'A & B' },
+        emailBody: { value: 'Hallo' },
+    });
+    vm.runInContext(section('function getEmailInput(', 'function getPhoneInput('), sandbox);
+    assert.equal(sandbox.getEmailInput().payload, null);
+    sandbox.emailTo.value = 'missing-at.example.com';
+    sandbox.emailTo.validity.typeMismatch = true;
+    const invalid = sandbox.getEmailInput();
+    assert.equal(invalid.payload, null);
+    assert.match(invalid.hint, /gueltige E-Mail-Adresse/);
+    sandbox.emailTo.value = 'name+tag@example.com';
+    sandbox.emailTo.validity.typeMismatch = false;
+    assert.equal(sandbox.getEmailInput().payload, 'mailto:name%2Btag%40example.com?subject=A%20%26%20B&body=Hallo');
+});
+
+test('phone-only vCards have a display name and retain the phone field', () => {
+    const sandbox = vm.createContext({
+        vcardFirst: { value: '' }, vcardLast: { value: '' }, vcardOrg: { value: '' },
+        vcardPhone: { value: '  +43 660 1234567  ' }, vcardEmail: { value: '' }, vcardUrl: { value: '' },
+    });
+    vm.runInContext(
+        section('function escapeVCardField(', 'function normalizePaypalHandle(') +
+        section('function getVCardInput(', 'function getPaypalInput('),
+        sandbox,
+    );
+    const phoneOnly = sandbox.getVCardInput().payload.split('\n');
+    assert.ok(phoneOnly.includes('FN:+43 660 1234567'));
+    assert.ok(phoneOnly.includes('TEL:+43 660 1234567'));
+
+    sandbox.vcardOrg.value = 'Example, GmbH';
+    assert.ok(sandbox.getVCardInput().payload.split('\n').includes('FN:Example\\, GmbH'));
+    sandbox.vcardFirst.value = 'Ada';
+    sandbox.vcardLast.value = 'Lovelace';
+    const named = sandbox.getVCardInput().payload.split('\n');
+    assert.ok(named.includes('FN:Ada Lovelace'));
+    assert.ok(named.includes('N:Lovelace;Ada;;;'));
+});

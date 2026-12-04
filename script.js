@@ -473,6 +473,9 @@ function getWifiInput() {
 function getEmailInput() {
     const to = emailTo.value.trim();
     if (!to) return { payload: null, hint: 'Gib eine E-Mail-Adresse ein.' };
+    if (emailTo.validity.typeMismatch) {
+        return { payload: null, hint: 'Gib eine gueltige E-Mail-Adresse ein.' };
+    }
     const subject = encodeURIComponent(emailSubject.value.trim());
     const body = encodeURIComponent(emailBody.value.trim());
     const query = [
@@ -497,18 +500,21 @@ function getSmsInput() {
 function getVCardInput() {
     const first = vcardFirst.value.trim();
     const last = vcardLast.value.trim();
+    const org = vcardOrg.value.trim();
+    const phone = vcardPhone.value.trim();
+    const email = vcardEmail.value.trim();
     const fullName = [first, last].filter(Boolean).join(' ');
-    if (!fullName && !vcardPhone.value.trim() && !vcardEmail.value.trim()) {
+    if (!fullName && !phone && !email) {
         return { payload: null, hint: 'Gib mindestens Name, Telefon oder E-Mail ein.' };
     }
     const payload = [
         'BEGIN:VCARD',
         'VERSION:3.0',
         `N:${escapeVCardField(last)};${escapeVCardField(first)};;;`,
-        `FN:${escapeVCardField(fullName || vcardOrg.value.trim() || vcardEmail.value.trim())}`,
-        vcardOrg.value.trim() ? `ORG:${escapeVCardField(vcardOrg.value.trim())}` : '',
-        vcardPhone.value.trim() ? `TEL:${escapeVCardField(vcardPhone.value.trim())}` : '',
-        vcardEmail.value.trim() ? `EMAIL:${escapeVCardField(vcardEmail.value.trim())}` : '',
+        `FN:${escapeVCardField(fullName || org || email || phone)}`,
+        org ? `ORG:${escapeVCardField(org)}` : '',
+        phone ? `TEL:${escapeVCardField(phone)}` : '',
+        email ? `EMAIL:${escapeVCardField(email)}` : '',
         vcardUrl.value.trim() ? `URL:${escapeVCardField(vcardUrl.value.trim())}` : '',
         'END:VCARD'
     ].filter(Boolean).join('\n');
