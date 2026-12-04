@@ -572,6 +572,7 @@ function getRenderOptions() {
         logoEnabled: logoEnabled.checked,
         logoSize: parseInt(logoSize.value, 10) / 100,
         logoSrc: uploadedLogo ? uploadedLogo.src : null,
+        logoAspect: uploadedLogo ? uploadedLogo.naturalHeight / uploadedLogo.naturalWidth : 1,
         useBadge: useBadge.checked,
         badgeText: sanitizeInput(badgeText.value.trim()).slice(0, 6) || 'QR'
     };
@@ -629,13 +630,14 @@ function paintLightArea(ctx, x, y, width, height, radius, options) {
 // Freizuhaltende Mitte-Zone (Badge/Logo-Matte) in Pixelkoordinaten.
 // Module, die diese Zone schneiden, werden uebersprungen statt von der
 // weissen Matte angeschnitten zu werden.
-function getCenterClearRect(actualSize, options, logoAspect) {
+function getCenterClearRect(actualSize, options) {
     const hasLogo = options.logoEnabled && options.logoSrc;
     if (!hasLogo && !options.useBadge) return null;
     const targetSize = actualSize * options.logoSize;
     const padding = Math.max(8, actualSize * 0.018);
-    const w = targetSize + padding * 2;
-    const h = (hasLogo && logoAspect) ? targetSize * logoAspect + padding * 2 : w;
+    const aspect = hasLogo ? (options.logoAspect || 1) : 1;
+    const w = targetSize / Math.max(1, aspect) + padding * 2;
+    const h = targetSize * Math.min(1, aspect) + padding * 2;
     return { x: (actualSize - w) / 2, y: (actualSize - h) / 2, w, h };
 }
 
@@ -706,7 +708,7 @@ function drawFinderPatterns(ctx, moduleCount, cellSize, offset, fillStyle, optio
     drawFinderShape(ctx, offset, last, finderSize, options.finderStyle, fillStyle, options);
 }
 
-function drawCenterDecoration(ctx, actualSize, options) {
+function drawCenterDecoration(ctx, actualSize, options, clearRect) {
     const targetSize = actualSize * options.logoSize;
     const centerX = actualSize / 2;
     const centerY = actualSize / 2;
@@ -716,15 +718,10 @@ function drawCenterDecoration(ctx, actualSize, options) {
     const matY = centerY - matSize / 2;
     const radius = Math.max(10, actualSize * 0.035);
 
-    if (options.logoEnabled && uploadedLogo) {
-        const aspect = uploadedLogo.height / uploadedLogo.width;
-        const logoW = targetSize;
-        const logoH = targetSize * aspect;
-        const logoX = centerX - logoW / 2;
-        const logoY = centerY - logoH / 2;
-
-        paintLightArea(ctx, logoX - padding, logoY - padding, logoW + padding * 2, logoH + padding * 2, radius, options);
-        ctx.drawImage(uploadedLogo, logoX, logoY, logoW, logoH);
+    if (options.logoEnabled && options.logoSrc) {
+        const { x, y, w, h } = clearRect;
+        paintLightArea(ctx, x, y, w, h, radius, options);
+        ctx.drawImage(uploadedLogo, x + padding, y + padding, w - padding * 2, h - padding * 2);
         return;
     }
 
@@ -766,8 +763,7 @@ function renderToCanvas(qr, options) {
     const fillStyle = getModuleFill(ctx, actualSize, options);
     ctx.fillStyle = fillStyle;
 
-    const logoAspect = uploadedLogo ? uploadedLogo.height / uploadedLogo.width : null;
-    const clearRect = getCenterClearRect(actualSize, options, logoAspect);
+    const clearRect = getCenterClearRect(actualSize, options);
 
     for (let row = 0; row < moduleCount; row++) {
         for (let col = 0; col < moduleCount; col++) {
@@ -780,7 +776,7 @@ function renderToCanvas(qr, options) {
     }
 
     drawFinderPatterns(ctx, moduleCount, cellSize, offset, fillStyle, options);
-    drawCenterDecoration(ctx, actualSize, options);
+    drawCenterDecoration(ctx, actualSize, options, clearRect);
 
     return { canvas, ctx, actualSize };
 }
@@ -847,8 +843,8 @@ function buildSvg(qr, options) {
     const fill = options.useGradient ? 'url(#qrGradient)' : options.fgColor;
     const defs = options.useGradient
         ? options.gradientType === 'radial'
-            ? `<defs><radialGradient id="qrGradient" cx="50%" cy="50%" r="65%"><stop offset="0%" stop-color="${options.gradientColor}"/><stop offset="100%" stop-color="${options.fgColor}"/></radialGradient></defs>`
-            : `<defs><linearGradient id="qrGradient" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${options.gradientColor}"/><stop offset="100%" stop-color="${options.fgColor}"/></linearGradient></defs>`
+            ? `<defs><radialGradient id="qrGradient" gradientUnits="userSpaceOnUse" cx="${size * 0.5}" cy="${size * 0.5}" fr="${size * 0.1}" r="${size * 0.65}"><stop offset="0%" stop-color="${options.gradientColor}"/><stop offset="100%" stop-color="${options.fgColor}"/></radialGradient></defs>`
+            : `<defs><linearGradient id="qrGradient" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="${size}" y2="${size}"><stop offset="0%" stop-color="${options.gradientColor}"/><stop offset="100%" stop-color="${options.fgColor}"/></linearGradient></defs>`
         : '';
 
     const parts = [
@@ -860,7 +856,7 @@ function buildSvg(qr, options) {
         parts.push(svgRect(0, 0, size, size, 0, options.bgColor));
     }
 
-    const clearRect = getCenterClearRect(size, options, null);
+    const clearRect = getCenterClearRect(size, options);
 
     for (let row = 0; row < moduleCount; row++) {
         for (let col = 0; col < moduleCount; col++) {
@@ -885,9 +881,9 @@ function buildSvg(qr, options) {
     const light = options.transparentBackground ? '#ffffff' : options.bgColor;
 
     if (options.logoEnabled && options.logoSrc) {
-        const mat = targetSize + padding * 2;
-        parts.push(svgRect(center - mat / 2, center - mat / 2, mat, mat, radius, light));
-        parts.push(`<image href="${escapeXml(options.logoSrc)}" x="${trimNumber(center - targetSize / 2)}" y="${trimNumber(center - targetSize / 2)}" width="${trimNumber(targetSize)}" height="${trimNumber(targetSize)}" preserveAspectRatio="xMidYMid meet"/>`);
+        const { x, y, w, h } = clearRect;
+        parts.push(svgRect(x, y, w, h, radius, light));
+        parts.push(`<image href="${escapeXml(options.logoSrc)}" x="${trimNumber(x + padding)}" y="${trimNumber(y + padding)}" width="${trimNumber(w - padding * 2)}" height="${trimNumber(h - padding * 2)}" preserveAspectRatio="xMidYMid meet"/>`);
     } else if (options.useBadge) {
         const mat = targetSize + padding * 2;
         parts.push(svgRect(center - mat / 2, center - mat / 2, mat, mat, radius, light));

@@ -204,3 +204,41 @@ test('styled EPS exports retain continuous finder patterns at print resolution',
         assert.equal(decoder.stdout, value + '\n');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+const svgRenderer = vm.createContext({});
+vm.runInContext(
+    section('function escapeXml(', '// --- File Upload Validation') +
+    section('function getCenterClearRect(', 'function drawModule(') +
+    section('function trimNumber(', 'function hexToRgb('),
+    svgRenderer,
+);
+const svgOptions = {
+    outputSize: 290, quietZone: 4, fgColor: '#222222', bgColor: '#ffffff',
+    gradientColor: '#555555', moduleScale: 1, qrStyle: 'square',
+    finderStyle: 'square', transparentBackground: false, logoSize: 0.2,
+};
+const solidMatrix = { getModuleCount: () => 21, isDark: () => true };
+
+test('SVG gradients span the symbol and use the same coordinates as the canvas', () => {
+    const linear = svgRenderer.buildSvg(solidMatrix, { ...svgOptions, useGradient: true });
+    assert.match(linear, /<linearGradient [^>]*gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="290" y2="290"/);
+    const radial = svgRenderer.buildSvg(solidMatrix, {
+        ...svgOptions, useGradient: true, gradientType: 'radial',
+    });
+    assert.match(radial, /<radialGradient [^>]*gradientUnits="userSpaceOnUse" cx="145" cy="145" fr="29" r="188.5"/);
+});
+
+test('SVG logo matte and module clearance follow the displayed logo dimensions', () => {
+    for (const [aspect, x, y, width, height, retainedX, retainedY] of [
+        [0.5, 116, 130.5, 58, 29, 130, 110],
+        [2, 130.5, 116, 29, 58, 110, 130],
+    ]) {
+        const svg = svgRenderer.buildSvg(solidMatrix, {
+            ...svgOptions, logoEnabled: true, logoSrc: 'data:image/png;base64,AAAA', logoAspect: aspect,
+        });
+        assert.ok(svg.includes(`x="${x}" y="${y}" width="${width}" height="${height}" preserveAspectRatio=`));
+        assert.ok(svg.includes(`x="${x - 8}" y="${y - 8}" width="${width + 16}" height="${height + 16}"`));
+        assert.ok(svg.includes(`x="${retainedX}" y="${retainedY}" width="10" height="10"`));
+        assert.ok(!svg.includes('x="140" y="140" width="10" height="10"'));
+    }
+});
