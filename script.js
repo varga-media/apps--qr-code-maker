@@ -74,7 +74,6 @@ const brandingSummary = document.getElementById('brandingSummary');
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
 const MAX_IMAGE_DIMENSION = 4096; // px
 const MAX_IMAGE_PIXELS = 8_000_000;
-const MAX_QR_TEXT_LENGTH = 4296;
 const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 const HISTORY_KEY = 'qr-maker-export-history';
 const SETTINGS_KEY = 'qr-maker-settings-v2';
@@ -165,25 +164,23 @@ function setStatus(state, title, detail) {
 
 // --- Input Sanitization ---
 
-function sanitizeInput(text) {
-    if (text.length > MAX_QR_TEXT_LENGTH) {
-        return text.substring(0, MAX_QR_TEXT_LENGTH);
-    }
-    return text;
+function wellFormedText(value) {
+    // Unicode mode matches lone surrogates while preserving complete code points.
+    return value.replace(/[\uD800-\uDFFF]/gu, '\uFFFD');
+}
+
+function encodeUriField(value) {
+    return encodeURIComponent(wellFormedText(value));
 }
 
 function escapeWifiField(value) {
-    return value
-        .replace(/\\/g, '\\\\')
-        .replace(/;/g, '\\;')
-        .replace(/:/g, '\\:')
-        .replace(/"/g, '\\"');
+    return value.replace(/[\\;,:"]/g, '\\$&');
 }
 
 function escapeVCardField(value) {
     return value
         .replace(/\\/g, '\\\\')
-        .replace(/\n/g, '\\n')
+        .replace(/\r\n|[\r\n]/g, '\\n')
         .replace(/;/g, '\\;')
         .replace(/,/g, '\\,');
 }
@@ -194,6 +191,7 @@ function normalizePaypalHandle(value) {
 
 function escapeXml(value) {
     return String(value)
+        .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]/gu, '\uFFFD')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
@@ -449,16 +447,9 @@ function initTabs() {
 // --- QR Code Input Extraction ---
 // Builders return { payload, hint } - hint describes missing input (live mode, no error banner).
 
-function getLinkInput() {
-    const text = sanitizeInput(qrText.value.trim());
-    if (!text) return { payload: null, hint: 'Gib eine URL oder einen Text ein.' };
-    return { payload: text };
-}
-
-function getTextInput() {
-    const text = sanitizeInput(plainText.value.trim());
-    if (!text) return { payload: null, hint: 'Gib einen Text ein.' };
-    return { payload: text };
+function getPlainInput(value, hint) {
+    const payload = value.trim();
+    return payload ? { payload } : { payload: null, hint };
 }
 
 function getWifiInput() {
@@ -473,13 +464,13 @@ function getWifiInput() {
 function getEmailInput() {
     const to = emailTo.value.trim();
     if (!to) return { payload: null, hint: 'Gib eine E-Mail-Adresse ein.' };
-    const subject = encodeURIComponent(emailSubject.value.trim());
-    const body = encodeURIComponent(emailBody.value.trim());
+    const subject = encodeUriField(emailSubject.value.trim());
+    const body = encodeUriField(emailBody.value.trim());
     const query = [
         subject ? `subject=${subject}` : '',
         body ? `body=${body}` : ''
     ].filter(Boolean).join('&');
-    return { payload: `mailto:${encodeURIComponent(to)}${query ? `?${query}` : ''}` };
+    return { payload: `mailto:${encodeUriField(to)}${query ? `?${query}` : ''}` };
 }
 
 function getPhoneInput() {
@@ -497,62 +488,71 @@ function getSmsInput() {
 function getVCardInput() {
     const first = vcardFirst.value.trim();
     const last = vcardLast.value.trim();
+    const org = vcardOrg.value.trim();
+    const phone = vcardPhone.value.trim();
+    const email = vcardEmail.value.trim();
+    const url = vcardUrl.value.trim();
     const fullName = [first, last].filter(Boolean).join(' ');
-    if (!fullName && !vcardPhone.value.trim() && !vcardEmail.value.trim()) {
+    if (!fullName && !phone && !email) {
         return { payload: null, hint: 'Gib mindestens Name, Telefon oder E-Mail ein.' };
     }
     const payload = [
         'BEGIN:VCARD',
         'VERSION:3.0',
         `N:${escapeVCardField(last)};${escapeVCardField(first)};;;`,
-        `FN:${escapeVCardField(fullName || vcardOrg.value.trim() || vcardEmail.value.trim())}`,
-        vcardOrg.value.trim() ? `ORG:${escapeVCardField(vcardOrg.value.trim())}` : '',
-        vcardPhone.value.trim() ? `TEL:${escapeVCardField(vcardPhone.value.trim())}` : '',
-        vcardEmail.value.trim() ? `EMAIL:${escapeVCardField(vcardEmail.value.trim())}` : '',
-        vcardUrl.value.trim() ? `URL:${escapeVCardField(vcardUrl.value.trim())}` : '',
+        `FN:${escapeVCardField(fullName || org || email)}`,
+        org ? `ORG:${escapeVCardField(org)}` : '',
+        phone ? `TEL:${escapeVCardField(phone)}` : '',
+        email ? `EMAIL:${escapeVCardField(email)}` : '',
+        url ? `URL:${escapeVCardField(url)}` : '',
         'END:VCARD'
-    ].filter(Boolean).join('\n');
-    return { payload };
+    ].filter(Boolean).join('\r\n');
+    return { payload: `${payload}\r\n` };
 }
 
 function getPaypalInput() {
     const handle = normalizePaypalHandle(paypalHandle.value);
     if (!handle) return { payload: null, hint: 'Gib einen PayPal.me Namen ein.' };
     const amount = paypalAmount.value.trim().replace(',', '.');
-    return { payload: `https://paypal.me/${encodeURIComponent(handle)}${amount ? `/${encodeURIComponent(amount)}` : ''}` };
-}
-
-function getCustomInput() {
-    const text = sanitizeInput(customPayload.value.trim());
-    if (!text) return { payload: null, hint: 'Gib einen eigenen QR-Inhalt ein.' };
-    return { payload: text };
+    return { payload: `https://paypal.me/${encodeUriField(handle)}${amount ? `/${encodeUriField(amount)}` : ''}` };
 }
 
 function getInputResult() {
-    if (currentTab === 'link') return getLinkInput();
-    if (currentTab === 'text') return getTextInput();
+    if (currentTab === 'link') return getPlainInput(qrText.value, 'Gib eine URL oder einen Text ein.');
+    if (currentTab === 'text') return getPlainInput(plainText.value, 'Gib einen Text ein.');
     if (currentTab === 'wifi') return getWifiInput();
     if (currentTab === 'email') return getEmailInput();
     if (currentTab === 'phone') return getPhoneInput();
     if (currentTab === 'sms') return getSmsInput();
     if (currentTab === 'vcard') return getVCardInput();
     if (currentTab === 'paypal') return getPaypalInput();
-    if (currentTab === 'more') return getCustomInput();
+    if (currentTab === 'more') return getPlainInput(customPayload.value, 'Gib einen eigenen QR-Inhalt ein.');
     return { payload: null, hint: '' };
 }
 
 // --- QR Code Rendering ---
 
+// Version 40 capacity for a single byte-mode segment, including the mode and length overhead.
+const QR_BYTE_LIMITS = new Map([['L', 2953], ['M', 2331], ['Q', 1663], ['H', 1273]]);
+const qrTextEncoder = new TextEncoder();
+qrcode.stringToBytes = value => qrTextEncoder.encode(value);
+
+class QrCapacityError extends RangeError {}
+
 function createQRMatrix(text, ecc) {
-    qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
+    const limit = QR_BYTE_LIMITS.get(ecc);
+    if (!limit) throw new RangeError('Ungueltige Fehlerkorrekturstufe.');
+    if (text.length > limit || qrTextEncoder.encode(text).length > limit) {
+        throw new QrCapacityError(`Maximal ${limit} UTF-8-Bytes bei Fehlerkorrektur ${ecc}. Kuerze den Inhalt.`);
+    }
     const qr = qrcode(0, ecc);
-    qr.addData(text);
+    qr.addData(text, 'Byte');
     qr.make();
     return qr;
 }
 
 function effectiveEcc() {
-    if (eccLevel.value !== 'auto') return eccLevel.value;
+    if (QR_BYTE_LIMITS.has(eccLevel.value)) return eccLevel.value;
     return (logoEnabled.checked && uploadedLogo) ? 'H' : 'M';
 }
 
@@ -573,7 +573,7 @@ function getRenderOptions() {
         logoSize: parseInt(logoSize.value, 10) / 100,
         logoSrc: uploadedLogo ? uploadedLogo.src : null,
         useBadge: useBadge.checked,
-        badgeText: sanitizeInput(badgeText.value.trim()).slice(0, 6) || 'QR'
+        badgeText: wellFormedText(badgeText.value.trim().slice(0, 6)) || 'QR'
     };
 }
 
@@ -821,8 +821,7 @@ function svgModule(x, y, cellSize, options, fill) {
     return svgRect(px, py, size, size, 0, fill);
 }
 
-function svgFinder(x, y, size, options, fill) {
-    const light = options.transparentBackground ? '#ffffff' : options.bgColor;
+function svgFinder(x, y, size, options, fill, light) {
     if (options.finderStyle === 'circle') {
         return [
             svgCircle(x + size / 2, y + size / 2, size / 2, fill),
@@ -844,12 +843,15 @@ function buildSvg(qr, options) {
     const size = options.outputSize;
     const cellSize = size / (moduleCount + options.quietZone * 2);
     const offset = options.quietZone * cellSize;
-    const fill = options.useGradient ? 'url(#qrGradient)' : options.fgColor;
+    const fg = escapeXml(options.fgColor);
+    const light = options.transparentBackground ? '#ffffff' : escapeXml(options.bgColor);
+    const gradient = options.useGradient ? escapeXml(options.gradientColor) : '';
+    const fill = options.useGradient ? 'url(#qrGradient)' : fg;
     // The first radial stop preserves the canvas gradient's 10% inner radius.
     const defs = options.useGradient
         ? options.gradientType === 'radial'
-            ? `<defs><radialGradient id="qrGradient" gradientUnits="userSpaceOnUse" cx="${size * 0.5}" cy="${size * 0.5}" r="${size * 0.65}"><stop offset="${0.1 / 0.65}" stop-color="${options.gradientColor}"/><stop offset="100%" stop-color="${options.fgColor}"/></radialGradient></defs>`
-            : `<defs><linearGradient id="qrGradient" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="${size}" y2="${size}"><stop offset="0%" stop-color="${options.gradientColor}"/><stop offset="100%" stop-color="${options.fgColor}"/></linearGradient></defs>`
+            ? `<defs><radialGradient id="qrGradient" gradientUnits="userSpaceOnUse" cx="${size * 0.5}" cy="${size * 0.5}" r="${size * 0.65}"><stop offset="${0.1 / 0.65}" stop-color="${gradient}"/><stop offset="100%" stop-color="${fg}"/></radialGradient></defs>`
+            : `<defs><linearGradient id="qrGradient" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="${size}" y2="${size}"><stop offset="0%" stop-color="${gradient}"/><stop offset="100%" stop-color="${fg}"/></linearGradient></defs>`
         : '';
 
     const parts = [
@@ -858,7 +860,7 @@ function buildSvg(qr, options) {
     ];
 
     if (!options.transparentBackground) {
-        parts.push(svgRect(0, 0, size, size, 0, options.bgColor));
+        parts.push(svgRect(0, 0, size, size, 0, light));
     }
 
     const clearRect = getCenterClearRect(size, options, null);
@@ -875,16 +877,14 @@ function buildSvg(qr, options) {
 
     const finderSize = cellSize * 7;
     const last = offset + (moduleCount - 7) * cellSize;
-    parts.push(svgFinder(offset, offset, finderSize, options, fill));
-    parts.push(svgFinder(last, offset, finderSize, options, fill));
-    parts.push(svgFinder(offset, last, finderSize, options, fill));
+    parts.push(svgFinder(offset, offset, finderSize, options, fill, light));
+    parts.push(svgFinder(last, offset, finderSize, options, fill, light));
+    parts.push(svgFinder(offset, last, finderSize, options, fill, light));
 
     const targetSize = size * options.logoSize;
     const center = size / 2;
     const padding = Math.max(8, size * 0.018);
     const radius = Math.max(10, size * 0.035);
-    const light = options.transparentBackground ? '#ffffff' : options.bgColor;
-
     if (options.logoEnabled && options.logoSrc) {
         const mat = targetSize + padding * 2;
         parts.push(svgRect(center - mat / 2, center - mat / 2, mat, mat, radius, light));
@@ -1011,7 +1011,7 @@ function buildPdfBlob(canvas) {
 function canvasToBlob(canvas, type) {
     return new Promise((resolve, reject) => {
         canvas.toBlob(blob => {
-            if (blob) {
+            if (blob && blob.size > 0 && blob.type === type) {
                 resolve(blob);
             } else {
                 reject(new Error('Canvas export failed'));
@@ -1068,7 +1068,7 @@ function runScanCheck(payload, options, ecc) {
         }
     }
 
-    if (payload.length > 1000) {
+    if (qrTextEncoder.encode(payload).length > 1000) {
         warnings.push('Sehr viele Daten - der Code wird feinteilig und braucht eine groessere Darstellung.');
     }
 
@@ -1118,7 +1118,7 @@ function renderPreview() {
         qrcodeDiv.appendChild(canvas);
         currentCanvas = canvas;
         lastQr = qr;
-        lastPayload = result.payload;
+        lastPayload = wellFormedText(result.payload);
         lastOptions = options;
         setExportEnabled(!logoLoad);
         clearError();
@@ -1128,9 +1128,13 @@ function renderPreview() {
         } else {
             setStatus('ok', 'Gut scanbar', 'Dein QR-Code ist bereit zum Download.');
         }
-    } catch (err) {
+    } catch (error) {
         renderGhostPreview();
-        setStatus('warn', 'Zu viele Daten', 'Der Inhalt ist zu lang fuer einen QR-Code - kuerze den Text.');
+        if (error instanceof QrCapacityError) {
+            setStatus('warn', 'Zu viele Daten', error.message);
+        } else {
+            setStatus('warn', 'QR-Code konnte nicht erstellt werden', 'Pruefe den Inhalt und die Einstellungen.');
+        }
     }
 }
 
@@ -1394,13 +1398,14 @@ function restoreSettings() {
 
 // --- Format / Export ---
 
-function setSelectedFormat(format) {
+function setSelectedFormat(requestedFormat) {
+    const format = Object.keys(FORMAT_HINTS).includes(requestedFormat) ? requestedFormat : 'png';
     selectedFormat = format;
     document.querySelectorAll('.format-btn').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.format === format);
     });
     downloadBtn.textContent = `Herunterladen (${format.toUpperCase()})`;
-    formatHint.textContent = FORMAT_HINTS[format] || FORMAT_HINTS.png;
+    formatHint.textContent = FORMAT_HINTS[format];
     const vector = format === 'svg' || format === 'eps';
     pixelSize.disabled = vector;
     saveSettings();
@@ -1699,31 +1704,29 @@ downloadBtn.addEventListener('click', async () => {
             return;
         }
 
+        const format = selectedFormat;
         const timestamp = getTimestampSuffix();
         const type = TYPE_LABELS[currentTab] || 'QR';
-        if (selectedFormat === 'svg') {
-            const svg = buildSvg(lastQr, lastOptions);
-            downloadBlob(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), `qrcode-${timestamp}.svg`);
-            recordExport('svg', type);
-            return;
+        let blob;
+        switch (format) {
+            case 'svg':
+                blob = new Blob([buildSvg(lastQr, lastOptions)], { type: 'image/svg+xml;charset=utf-8' });
+                break;
+            case 'pdf':
+                blob = buildPdfBlob(currentCanvas);
+                break;
+            case 'eps':
+                blob = new Blob([buildEps(lastQr, lastOptions)], { type: 'application/postscript' });
+                break;
+            case 'png':
+                blob = await canvasToBlob(currentCanvas, 'image/png');
+                break;
+            default:
+                throw new Error('Unsupported export format');
         }
 
-        if (selectedFormat === 'pdf') {
-            downloadBlob(buildPdfBlob(currentCanvas), `qrcode-${timestamp}.pdf`);
-            recordExport('pdf', type);
-            return;
-        }
-
-        if (selectedFormat === 'eps') {
-            const eps = buildEps(lastQr, lastOptions);
-            downloadBlob(new Blob([eps], { type: 'application/postscript' }), `qrcode-${timestamp}.eps`);
-            recordExport('eps', type);
-            return;
-        }
-
-        const blob = await canvasToBlob(currentCanvas, 'image/png');
-        downloadBlob(blob, `qrcode-${timestamp}.png`);
-        recordExport('png', type);
+        downloadBlob(blob, `qrcode-${timestamp}.${format}`);
+        recordExport(format, type);
     } catch (err) {
         showError('Fehler beim Download. Bitte versuche es erneut.');
     }
