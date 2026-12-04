@@ -455,6 +455,9 @@ function getPlainInput(payload, hint) {
 function getWifiInput() {
     const ssid = wifiSsid.value;
     if (!ssid) return { payload: null, hint: 'Gib einen Netzwerknamen (SSID) ein.' };
+    if (qrTextEncoder.encode(ssid).length > 32) {
+        return { payload: null, hint: 'Der Netzwerkname (SSID) darf maximal 32 UTF-8-Bytes lang sein.' };
+    }
     const escapedSsid = escapeWifiField(ssid);
     const security = wifiSecurity.value;
     const password = security === 'nopass' ? '' : `P:${escapeWifiField(wifiPassword.value)};`;
@@ -466,7 +469,7 @@ function getEmailInput() {
     const to = emailTo.value.trim();
     if (!to) return { payload: null, hint: 'Gib eine E-Mail-Adresse ein.' };
     const subject = encodeUriField(emailSubject.value.trim());
-    const body = encodeUriField(emailBody.value.trim());
+    const body = encodeUriField(emailBody.value.replace(/\r\n|[\r\n]/g, '\r\n'));
     const query = [
         subject ? `subject=${subject}` : '',
         body ? `body=${body}` : ''
@@ -483,7 +486,7 @@ function getPhoneInput() {
 function getSmsInput() {
     const phone = smsPhone.value.trim();
     if (!phone) return { payload: null, hint: 'Gib eine Telefonnummer fuer SMS ein.' };
-    return { payload: `SMSTO:${phone.replace(/\s+/g, '')}:${smsMessage.value.trim()}` };
+    return { payload: `SMSTO:${phone.replace(/\s+/g, '')}:${smsMessage.value}` };
 }
 
 function getVCardInput() {
@@ -546,8 +549,12 @@ qrcode.stringToBytes = value => qrTextEncoder.encode(value);
 class QrCapacityError extends RangeError {}
 
 function prepareQrSymbol(text, ecc, withDecoration = false) {
-    const limit = QR_BYTE_LIMITS.get(ecc);
-    if (!limit) throw new RangeError('Ungueltige Fehlerkorrekturstufe.');
+    const byteLimit = QR_BYTE_LIMITS.get(ecc);
+    if (!byteLimit) throw new RangeError('Ungueltige Fehlerkorrekturstufe.');
+    const needsUtf8Eci = /[^\x00-\x7f]/.test(text);
+    // The 12-bit ECI designator takes one more payload byte after packing.
+    const capacityAdjustment = needsUtf8Eci ? 1 : 0;
+    const limit = byteLimit - capacityAdjustment;
     // UTF-8 needs at least one byte per UTF-16 code unit.
     const bytes = text.length <= limit ? qrTextEncoder.encode(text) : null;
     if (!bytes || bytes.length > limit) {
@@ -555,11 +562,11 @@ function prepareQrSymbol(text, ecc, withDecoration = false) {
     }
     const payload = wellFormedText(text);
     // Compact symbols need extra codewords to recover from modules covered by badges or logos.
-    const version = withDecoration && bytes.length <= QR_DECORATION_VERSION_BYTE_LIMITS[ecc]
+    const version = withDecoration && bytes.length <= QR_DECORATION_VERSION_BYTE_LIMITS[ecc] - capacityAdjustment
         ? QR_DECORATION_MIN_VERSION
         : 0;
     const qr = qrcode(version, ecc);
-    qr.addData(payload, 'Byte');
+    qr.addData(payload, needsUtf8Eci ? 'ByteUTF8' : 'Byte');
     qr.make();
     return { qr, payload, byteLength: bytes.length };
 }
@@ -1042,7 +1049,7 @@ function downloadBlob(blob, filename) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-// --- Scan Check (contrast, logo coverage, payload length) ---
+// --- Scan Check (contrast, decoration coverage, payload length) ---
 
 function relativeLuminance(hex) {
     const { r, g, b } = hexToRgb(hex);
@@ -1050,7 +1057,7 @@ function relativeLuminance(hex) {
     return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
 }
 
-function runScanCheck(byteLength, options, ecc) {
+function runScanCheck(byteLength, options, ecc, moduleCount) {
     const warnings = [];
     const bg = relativeLuminance(options.transparentBackground ? '#ffffff' : options.bgColor);
     const fg = relativeLuminance(options.fgColor);
@@ -1064,10 +1071,14 @@ function runScanCheck(byteLength, options, ecc) {
         warnings.push('Kontrast ist gering - waehle dunklere QR-Farben oder einen helleren Hintergrund.');
     }
 
-    if (options.logo) {
-        const coverage = options.logoSize * options.logoSize * 100;
+    if (options.logo || options.useBadge) {
+        const { matte } = getCenterDecoration(options.outputSize, options);
+        const symbolSize = options.outputSize * moduleCount / (moduleCount + options.quietZone * 2);
+        const coverage = matte.w * matte.h / (symbolSize * symbolSize) * 100;
         if (coverage > ECC_CAPACITY[ecc] * 0.6) {
-            warnings.push('Logo verdeckt viel Flaeche - verkleinere das Logo oder erhoehe die Fehlerkorrektur.');
+            warnings.push(options.logo
+                ? 'Logo verdeckt viel Flaeche - verkleinere das Logo oder erhoehe die Fehlerkorrektur.'
+                : 'Badge verdeckt viel Flaeche - schalte das Badge aus oder erhoehe die Fehlerkorrektur.');
         }
     }
 
@@ -1117,7 +1128,7 @@ function renderPreview() {
         const ecc = effectiveEcc();
         const { qr, payload, byteLength } = prepareQrSymbol(result.payload, ecc, options.useBadge || Boolean(options.logo));
         const { canvas } = renderToCanvas(qr, options);
-        const warnings = runScanCheck(byteLength, options, ecc);
+        const warnings = runScanCheck(byteLength, options, ecc, qr.getModuleCount());
         qrcodeDiv.innerHTML = '';
         qrcodeDiv.appendChild(canvas);
 

@@ -39,8 +39,9 @@ def test_fonts_self_hosted(index_html):
 
 def test_qr_library_vendored(index_html):
     assert "cdn.jsdelivr.net" not in index_html
-    assert '<script src="vendor/qrcode.min.js"></script>' in index_html
-    lib = PROJECT_ROOT / "vendor" / "qrcode.min.js"
+    script = re.search(r'<script src="(vendor/qrcode\.min\.js)\?v=[0-9.]+"></script>', index_html)
+    assert script is not None
+    lib = PROJECT_ROOT / script.group(1)
     assert lib.is_file() and lib.stat().st_size > 10_000
 
 
@@ -59,9 +60,13 @@ def test_csp_blocks_external_scripts_and_connections(index_html):
     assert "script-src 'self';" in csp
     assert "connect-src 'none';" in csp
     assert "https://" not in csp
+    app_script = re.search(r'<script src="script\.js\?v=([0-9.]+)"', index_html)
+    assert app_script is not None
+    # The app and its vendored QR encoder must be refreshed together.
+    version = app_script.group(1)
     assert re.findall(r'<script[^>]+src="([^"]+)"', index_html) == [
-        "vendor/qrcode.min.js",
-        re.search(r'<script src="(script\.js\?v=[0-9.]+)"', index_html).group(1),
+        f"vendor/qrcode.min.js?v={version}",
+        f"script.js?v={version}",
     ]
     nginx = (PROJECT_ROOT / "nginx.conf").read_text(encoding="utf-8")
     headers = re.findall(r'add_header Content-Security-Policy "([^"]+)"', nginx)

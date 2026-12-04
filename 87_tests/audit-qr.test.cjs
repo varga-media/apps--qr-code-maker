@@ -42,33 +42,74 @@ test('symbol preparation returns the exact text and byte count for export', () =
     assert.throws(() => encoder.prepareQrSymbol('x', 'constructor'), /Ungueltige Fehlerkorrekturstufe/);
 });
 
+function versionOneDataPrefix(qr) {
+    assert.equal(qr.getModuleCount(), 21);
+    // The mask ID is stored in format bits 10–12, XORed with the format mask.
+    const format = [16, 17, 18].reduce((value, row, bit) => value | (Number(qr.isDark(row, 8)) << bit), 0);
+    const mask = format ^ 0b101;
+    const masked = [
+        (row, col) => (row + col) % 2 === 0,
+        row => row % 2 === 0,
+        (row, col) => col % 3 === 0,
+        (row, col) => (row + col) % 3 === 0,
+        (row, col) => (Math.floor(row / 2) + Math.floor(col / 3)) % 2 === 0,
+        (row, col) => (row * col) % 2 + (row * col) % 3 === 0,
+        (row, col) => ((row * col) % 2 + (row * col) % 3) % 2 === 0,
+        (row, col) => ((row + col) % 2 + (row * col) % 3) % 2 === 0,
+    ][mask];
+    let bits = '';
+    // Version 1 stores its first 24 data bits bottom-up in the rightmost two columns.
+    for (let row = 20; row >= 9; row--) {
+        for (const col of [20, 19]) {
+            bits += Number(qr.isDark(row, col) !== masked(row, col));
+        }
+    }
+    return bits;
+}
+
+test('non-ASCII QR matrices declare UTF-8 before the byte segment', () => {
+    assert.equal(versionOneDataPrefix(createMatrix('é')), '0111' + '00011010' + '0100' + '00000010');
+    assert.equal(versionOneDataPrefix(createMatrix('🙂')), '0111' + '00011010' + '0100' + '00000100');
+    assert.equal(versionOneDataPrefix(createMatrix('A')).slice(0, 12), '0100' + '00000001');
+});
+
 test('QR enforces the version 40 byte limit at each error-correction level', () => {
     for (const [ecc, limit] of Object.entries({ L: 2953, M: 2331, Q: 1663, H: 1273 })) {
-        const payload = 'é'.repeat((limit - 1) / 2) + 'x';
+        const payload = 'x'.repeat(limit);
         const prepared = encoder.prepareQrSymbol(payload, ecc);
         assert.equal(prepared.byteLength, limit);
         assert.equal(prepared.qr.getModuleCount(), 177);
         assert.throws(() => createMatrix(payload + 'x', ecc), new RegExp(`${limit} UTF-8-Bytes`));
     }
     assert.throws(() => createMatrix('x'.repeat(4297)), /2331 UTF-8-Bytes/);
-    assert.throws(() => createMatrix('\ud800'.repeat(778)), /2331 UTF-8-Bytes/);
+    assert.throws(() => createMatrix('\ud800'.repeat(778)), /2330 UTF-8-Bytes/);
+});
+
+test('QR enforces the version 40 byte limit including UTF-8 ECI', () => {
+    for (const [ecc, limit] of Object.entries({ L: 2952, M: 2330, Q: 1662, H: 1272 })) {
+        const payload = '🙂'.repeat(Math.floor(limit / 4)) + 'x'.repeat(limit % 4);
+        const prepared = encoder.prepareQrSymbol(payload, ecc);
+        assert.equal(prepared.byteLength, limit);
+        assert.equal(prepared.qr.getModuleCount(), 177);
+        assert.throws(() => createMatrix(payload + 'x', ecc), new RegExp(`${limit} UTF-8-Bytes`));
+    }
 });
 
 test('compact QR symbols have enough modules for a center badge without lowering byte capacity', () => {
     for (const [ecc, limit] of Object.entries({ L: 106, M: 84, Q: 60, H: 44 })) {
         assert.equal(createMatrix('hello', ecc).getModuleCount(), 21);
         assert.equal(encoder.prepareQrSymbol('hello', ecc, true).qr.getModuleCount(), 37);
-        const payload = 'é'.repeat(limit / 2);
-        const atLimit = encoder.prepareQrSymbol(payload, ecc, true);
-        assert.equal(atLimit.byteLength, limit);
-        assert.equal(atLimit.qr.getModuleCount(), 37);
-        assert.equal(encoder.prepareQrSymbol(payload + 'x', ecc, true).qr.getModuleCount(), 41);
+        for (const atLimit of ['x'.repeat(limit), 'é'.repeat((limit - 2) / 2) + 'x']) {
+            assert.equal(encoder.prepareQrSymbol(atLimit, ecc, true).qr.getModuleCount(), 37);
+            assert.equal(encoder.prepareQrSymbol(atLimit + 'x', ecc, true).qr.getModuleCount(), 41);
+        }
     }
 });
 
 test('structured payloads escape separators and normalize malformed Unicode', () => {
     const field = value => ({ value });
     const sandbox = vm.createContext({
+        qrTextEncoder: new TextEncoder(),
         wifiSsid: field('Cafe, West; "Gast"'), wifiPassword: field('a:b\\c'),
         wifiHidden: { checked: false }, wifiSecurity: field('WPA'),
         vcardFirst: field('Ada'), vcardLast: field(''), vcardOrg: field('Lab\r\nNorth\rEast\nWest, Inc.;'),
@@ -134,6 +175,7 @@ test('a bare mailto suggestion replaces the old email rather than adding its sub
 
 test('Wi-Fi keeps SSID whitespace and omits the password for open networks', () => {
     const sandbox = vm.createContext({
+        qrTextEncoder: new TextEncoder(),
         wifiSsid: { value: '  Gäste; West  ' }, wifiPassword: { value: 'p:ass' },
         wifiHidden: { checked: true }, wifiSecurity: { value: 'WPA' },
     });
@@ -181,19 +223,21 @@ test('an independent offline scanner reads the generated UTF-8 symbol', t => {
     assert.equal(probe.status, 0);
     const dir = fs.mkdtempSync(path.join(tmpdir(), 'qr-readback-'));
     try {
-        const value = 'Wörthersee · Ł · 日本 · 🙂', cells = matrix(value);
-        const scale = 8, quiet = 4, side = (cells.length + 2 * quiet) * scale;
-        const pixels = Buffer.alloc(side * side, 255);
-        for (let y = 0; y < side; y++) {
-            for (let x = 0; x < side; x++) {
-                if (cells[Math.floor(y / scale) - quiet]?.[Math.floor(x / scale) - quiet]) pixels[y * side + x] = 0;
-            }
-        }
         const file = path.join(dir, 'symbol.pgm');
-        fs.writeFileSync(file, Buffer.concat([Buffer.from(`P5\n${side} ${side}\n255\n`), pixels]));
-        const decoded = spawnSync('zbarimg', ['--nodbus', '--raw', '--quiet', file], { encoding: 'utf8' });
-        assert.equal(decoded.status, 0, decoded.stderr);
-        assert.equal(decoded.stdout, value + '\n');
+        for (const value of ['Café', '日本', '🙂', 'Wörthersee · Ł · 日本 · 🙂']) {
+            const cells = matrix(value);
+            const scale = 8, quiet = 4, side = (cells.length + 2 * quiet) * scale;
+            const pixels = Buffer.alloc(side * side, 255);
+            for (let y = 0; y < side; y++) {
+                for (let x = 0; x < side; x++) {
+                    if (cells[Math.floor(y / scale) - quiet]?.[Math.floor(x / scale) - quiet]) pixels[y * side + x] = 0;
+                }
+            }
+            fs.writeFileSync(file, Buffer.concat([Buffer.from(`P5\n${side} ${side}\n255\n`), pixels]));
+            const decoded = spawnSync('zbarimg', ['--nodbus', '--raw', '--quiet', file], { encoding: 'utf8' });
+            assert.equal(decoded.status, 0, decoded.stderr);
+            assert.equal(decoded.stdout, value + '\n');
+        }
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -248,7 +292,7 @@ test('pending and failed renders cannot export a previous snapshot', () => {
     assert.equal(enabled.at(-1), false);
     assert.equal(sandbox.exportPreview, null);
     assert.equal(statuses.at(-1)[1], 'Zu viele Daten');
-    assert.match(statuses.at(-1)[2], /2331 UTF-8-Bytes/);
+    assert.match(statuses.at(-1)[2], /2330 UTF-8-Bytes/);
     input = { payload: 'bad' };
     sandbox.scheduleRender();
     pending();
@@ -635,7 +679,7 @@ function loadAppActions() {
         if (!fields.has(id)) fields.set(id, element());
         return fields.get(id);
     };
-    const tabs = ['link', 'text', 'more', 'paypal'].map(name => {
+    const tabs = ['link', 'text', 'wifi', 'email', 'sms', 'more', 'paypal'].map(name => {
         const tab = element();
         tab.dataset.tab = name;
         return tab;
@@ -706,6 +750,83 @@ test('free text and custom QR exports preserve whitespace while links are still 
     app.field('plainText').value = '';
     app.select('text');
     assert.equal(app.render(), null);
+});
+
+test('Wi-Fi measures the raw SSID in bytes before escaping and disables export beyond 32', () => {
+    const app = loadAppActions();
+    const ssid = app.field('wifiSsid');
+    app.field('wifiSecurity').value = 'nopass';
+    ssid.value = 'é;🙂'.repeat(4) + '🙂';
+    app.select('wifi');
+    assert.equal(app.render().payload, 'WIFI:T:nopass;S:' + 'é\\;🙂'.repeat(4) + '🙂;H:false;;');
+    assert.equal(app.field('downloadBtn').disabled, false);
+
+    ssid.value += 'x';
+    app.select('wifi');
+    assert.equal(app.render(), null);
+    assert.match(app.field('statusSubtext').textContent, /32 UTF-8-Bytes/);
+    assert.equal(app.field('downloadBtn').disabled, true);
+    assert.equal(app.field('shareBtn').disabled, true);
+});
+
+test('email QR preserves message whitespace and encodes line breaks as CRLF', () => {
+    const app = loadAppActions();
+    app.field('emailTo').value = 'name@example.com';
+    app.field('emailSubject').value = 'Café & Tee';
+    app.field('emailBody').value = '  Erste Zeile 🙂\nZweite &?\rDritte\r\n  ';
+    app.select('email');
+    const url = new URL(app.render().payload);
+    assert.equal(url.searchParams.get('subject'), 'Café & Tee');
+    assert.equal(url.searchParams.get('body'), '  Erste Zeile 🙂\r\nZweite &?\r\nDritte\r\n  ');
+    assert.match(url.search, /%0D%0A/);
+});
+
+test('SMS QR preserves the original message whitespace and emoji', () => {
+    const app = loadAppActions();
+    app.field('smsPhone').value = '+43 660 0000000';
+    app.field('smsMessage').value = '  Café: 🙂\n ';
+    app.select('sms');
+    assert.equal(app.render().payload, 'SMSTO:+436600000000:  Café: 🙂\n ');
+});
+
+test('a center badge at low ECC warns, while higher ECC and no branding can pass', () => {
+    const app = loadAppActions();
+    app.field('qrText').value = 'hello';
+    app.field('eccLevel').value = 'L';
+    app.field('pixelSize').value = '256';
+    app.select('link');
+    assert.ok(app.render());
+    assert.match(app.field('statusSubtext').textContent, /Badge verdeckt viel Flaeche/);
+    assert.equal(app.field('statusCard').dataset.state, 'warn');
+
+    app.field('eccLevel').value = 'H';
+    app.select('link');
+    assert.ok(app.render());
+    assert.equal(app.field('statusCard').dataset.state, 'ok');
+
+    app.field('eccLevel').value = 'L';
+    app.field('useBadge').checked = false;
+    app.select('link');
+    assert.ok(app.render());
+    assert.equal(app.field('statusCard').dataset.state, 'ok');
+});
+
+test('logo coverage includes the matte and uses the fitted image dimensions', () => {
+    const app = loadAppActions();
+    app.field('qrText').value = 'hello';
+    app.field('eccLevel').value = 'M';
+    app.field('logoEnabled').checked = true;
+    app.field('logoSize').value = '30';
+    app.field('useBadge').checked = false;
+    app.evaluate('uploadedLogo = { naturalWidth: 32, naturalHeight: 32 }');
+    app.select('link');
+    assert.ok(app.render());
+    assert.match(app.field('statusSubtext').textContent, /Logo verdeckt viel Flaeche/);
+
+    app.evaluate('uploadedLogo = { naturalWidth: 32, naturalHeight: 128 }');
+    app.select('link');
+    assert.ok(app.render());
+    assert.equal(app.field('statusCard').dataset.state, 'ok');
 });
 
 test('pasted PayPal.me URLs keep the intended profile and the separately entered amount', () => {
