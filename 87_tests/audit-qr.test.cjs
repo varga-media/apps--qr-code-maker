@@ -204,3 +204,60 @@ test('styled EPS exports retain continuous finder patterns at print resolution',
         assert.equal(decoder.stdout, value + '\n');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('SVG gradients span the whole symbol like the canvas preview', () => {
+    const sandbox = vm.createContext({});
+    vm.runInContext(
+        section('function getCenterClearRect(', 'function drawModule(') +
+        section('function trimNumber(', 'function hexToRgb('), sandbox,
+    );
+    const options = {
+        outputSize: 512, quietZone: 4, fgColor: '#222222', bgColor: '#ffffff',
+        moduleScale: 1, useGradient: true, gradientColor: '#555555',
+    };
+    const qr = encoder.createQRMatrix('gradient', 'M');
+    const linear = sandbox.buildSvg(qr, { ...options, gradientType: 'linear' });
+    assert.equal(linear.match(/<linearGradient[^>]+>/)?.[0],
+        '<linearGradient id="qrGradient" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="512" y2="512">');
+    const radial = sandbox.buildSvg(qr, { ...options, gradientType: 'radial' });
+    assert.equal(radial.match(/<radialGradient[^>]+>/)?.[0],
+        '<radialGradient id="qrGradient" gradientUnits="userSpaceOnUse" cx="256" cy="256" r="332.8">');
+    const firstStop = radial.match(/<stop offset="([^"]+)" stop-color="#555555"/);
+    assert.ok(firstStop);
+    assert.ok(Math.abs(Number(firstStop[1]) * 332.8 - 51.2) < 0.001);
+    assert.ok(/<rect [^>]+fill="url\(#qrGradient\)"/.test(radial));
+});
+
+test('PNG export history records the tab active when the download started', async () => {
+    let click, finishEncoding;
+    const history = [], downloads = [];
+    const canvas = {};
+    const sandbox = vm.createContext({
+        downloadBtn: { disabled: false, addEventListener: (_, listener) => { click = listener; } },
+        currentCanvas: canvas, lastQr: {}, lastOptions: {}, selectedFormat: 'png', currentTab: 'wifi',
+        TYPE_LABELS: { wifi: 'WLAN', text: 'Text' },
+        getTimestampSuffix: () => 'timestamp',
+        canvasToBlob: (sourceCanvas, mime) => {
+            assert.equal(sourceCanvas, canvas);
+            assert.equal(mime, 'image/png');
+            return new Promise(resolve => { finishEncoding = resolve; });
+        },
+        downloadBlob: (blob, filename) => downloads.push({ blob, filename }),
+        getHistory: () => [],
+        saveHistory: items => history.push(...items),
+        renderHistory() {},
+        showError: message => assert.fail(message),
+    });
+    vm.runInContext(section('function recordExport(', '// --- Reset + Undo ---') +
+        section("downloadBtn.addEventListener('click'", "shareBtn.addEventListener('click'"), sandbox);
+    const pending = click();
+    sandbox.currentTab = 'text';
+    sandbox.currentCanvas = {};
+    const blob = {};
+    finishEncoding(blob);
+    await pending;
+    assert.deepEqual(downloads, [{ blob, filename: 'qrcode-timestamp.png' }]);
+    assert.equal(history.length, 1);
+    assert.equal(history[0].format, 'png');
+    assert.equal(history[0].type, 'WLAN');
+});

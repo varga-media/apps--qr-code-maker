@@ -845,10 +845,11 @@ function buildSvg(qr, options) {
     const cellSize = size / (moduleCount + options.quietZone * 2);
     const offset = options.quietZone * cellSize;
     const fill = options.useGradient ? 'url(#qrGradient)' : options.fgColor;
+    // The first radial stop preserves the canvas gradient's 10% inner radius.
     const defs = options.useGradient
         ? options.gradientType === 'radial'
-            ? `<defs><radialGradient id="qrGradient" cx="50%" cy="50%" r="65%"><stop offset="0%" stop-color="${options.gradientColor}"/><stop offset="100%" stop-color="${options.fgColor}"/></radialGradient></defs>`
-            : `<defs><linearGradient id="qrGradient" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${options.gradientColor}"/><stop offset="100%" stop-color="${options.fgColor}"/></linearGradient></defs>`
+            ? `<defs><radialGradient id="qrGradient" gradientUnits="userSpaceOnUse" cx="${size * 0.5}" cy="${size * 0.5}" r="${size * 0.65}"><stop offset="${0.1 / 0.65}" stop-color="${options.gradientColor}"/><stop offset="100%" stop-color="${options.fgColor}"/></radialGradient></defs>`
+            : `<defs><linearGradient id="qrGradient" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="${size}" y2="${size}"><stop offset="0%" stop-color="${options.gradientColor}"/><stop offset="100%" stop-color="${options.fgColor}"/></linearGradient></defs>`
         : '';
 
     const parts = [
@@ -1444,11 +1445,11 @@ function renderHistory() {
     });
 }
 
-function recordExport(format) {
+function recordExport(format, type) {
     const now = new Date();
     const items = getHistory();
     items.unshift({
-        type: TYPE_LABELS[currentTab] || 'QR',
+        type,
         format,
         time: now.toLocaleString('de-AT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
     });
@@ -1699,29 +1700,30 @@ downloadBtn.addEventListener('click', async () => {
         }
 
         const timestamp = getTimestampSuffix();
+        const type = TYPE_LABELS[currentTab] || 'QR';
         if (selectedFormat === 'svg') {
             const svg = buildSvg(lastQr, lastOptions);
             downloadBlob(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), `qrcode-${timestamp}.svg`);
-            recordExport('svg');
+            recordExport('svg', type);
             return;
         }
 
         if (selectedFormat === 'pdf') {
             downloadBlob(buildPdfBlob(currentCanvas), `qrcode-${timestamp}.pdf`);
-            recordExport('pdf');
+            recordExport('pdf', type);
             return;
         }
 
         if (selectedFormat === 'eps') {
             const eps = buildEps(lastQr, lastOptions);
             downloadBlob(new Blob([eps], { type: 'application/postscript' }), `qrcode-${timestamp}.eps`);
-            recordExport('eps');
+            recordExport('eps', type);
             return;
         }
 
         const blob = await canvasToBlob(currentCanvas, 'image/png');
         downloadBlob(blob, `qrcode-${timestamp}.png`);
-        recordExport('png');
+        recordExport('png', type);
     } catch (err) {
         showError('Fehler beim Download. Bitte versuche es erneut.');
     }
