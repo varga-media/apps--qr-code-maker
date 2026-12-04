@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { File } = require('node:buffer');
 const fs = require('node:fs');
 const path = require('node:path');
 const { tmpdir } = require('node:os');
@@ -8,14 +9,20 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../script.js'), 'utf8');
 const lib = fs.readFileSync(path.join(__dirname, '../vendor/qrcode.min.js'), 'utf8');
-const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
-const encoding = lib + '\n' + section('// --- QR Code Rendering ---', 'function effectiveEcc');
+function section(start, end) {
+    const first = source.indexOf(start);
+    const last = source.indexOf(end, first + start.length);
+    assert.ok(first >= 0 && last > first, `Missing script section from ${start} to ${end}`);
+    return source.slice(first, last);
+}
 const serializers = section('// --- Input Sanitization ---', '// --- File Upload Validation ---');
+const encoding = lib + '\n' + serializers + section('// --- QR Code Rendering ---', 'function effectiveEcc');
 
 const encoder = vm.createContext({ TextEncoder });
 vm.runInContext(encoding, encoder);
+const createMatrix = (value, ecc = 'M') => encoder.prepareQrSymbol(value, ecc).qr;
 const matrix = value => {
-    const qr = encoder.createQRMatrix(value, 'M');
+    const qr = createMatrix(value);
     return Array.from({ length: qr.getModuleCount() }, (_, y) =>
         Array.from({ length: qr.getModuleCount() }, (_, x) => Number(qr.isDark(y, x))));
 };
@@ -28,13 +35,23 @@ test('QR preserves UTF-8 and replaces lone surrogates', () => {
     assert.deepEqual(matrix('\ud800x\udc00'), matrix('\ufffdx\ufffd'));
 });
 
+test('symbol preparation returns the exact text and byte count for export', () => {
+    const { payload, byteLength } = encoder.prepareQrSymbol('Aé日🙂\ud800x\udc00', 'M');
+    assert.equal(payload, 'Aé日🙂\ufffdx\ufffd');
+    assert.equal(byteLength, 17);
+    assert.throws(() => encoder.prepareQrSymbol('x', 'constructor'), /Ungueltige Fehlerkorrekturstufe/);
+});
+
 test('QR enforces the version 40 byte limit at each error-correction level', () => {
     for (const [ecc, limit] of Object.entries({ L: 2953, M: 2331, Q: 1663, H: 1273 })) {
         const payload = 'é'.repeat((limit - 1) / 2) + 'x';
-        assert.equal(encoder.createQRMatrix(payload, ecc).getModuleCount(), 177);
-        assert.throws(() => encoder.createQRMatrix(payload + 'x', ecc), new RegExp(`${limit} UTF-8-Bytes`));
+        const prepared = encoder.prepareQrSymbol(payload, ecc);
+        assert.equal(prepared.byteLength, limit);
+        assert.equal(prepared.qr.getModuleCount(), 177);
+        assert.throws(() => createMatrix(payload + 'x', ecc), new RegExp(`${limit} UTF-8-Bytes`));
     }
-    assert.throws(() => encoder.createQRMatrix('x'.repeat(4297), 'M'), /2331 UTF-8-Bytes/);
+    assert.throws(() => createMatrix('x'.repeat(4297)), /2331 UTF-8-Bytes/);
+    assert.throws(() => createMatrix('\ud800'.repeat(778)), /2331 UTF-8-Bytes/);
 });
 
 test('structured payloads escape separators and normalize malformed Unicode', () => {
@@ -54,7 +71,20 @@ test('structured payloads escape separators and normalize malformed Unicode', ()
     ].join('\r\n'));
     assert.equal(sandbox.getEmailInput().payload, 'mailto:name%40example.com?subject=A%20%26%20B&body=%EF%BF%BDx');
     sandbox.emailBody.value = '€'.repeat(260);
-    assert.throws(() => encoder.createQRMatrix(sandbox.getEmailInput().payload, 'M'), /2331 UTF-8-Bytes/);
+    assert.throws(() => createMatrix(sandbox.getEmailInput().payload), /2331 UTF-8-Bytes/);
+});
+
+test('scan density warning uses UTF-8 bytes at the 1000-byte boundary', () => {
+    const sandbox = vm.createContext({});
+    vm.runInContext(
+        section('function hexToRgb(', 'function buildEps(') +
+        section('function relativeLuminance(', '// --- Live Rendering ---'), sandbox,
+    );
+    const options = { fgColor: '#111827', bgColor: '#ffffff' };
+    const emoji = '🙂'.repeat(250);
+    const scan = text => sandbox.runScanCheck(encoder.prepareQrSymbol(text, 'M').byteLength, options, 'M');
+    assert.equal(scan(emoji).length, 0);
+    assert.match(scan(emoji + 'x')[0], /Sehr viele Daten/);
 });
 
 test('an independent offline scanner reads the generated UTF-8 symbol', t => {
@@ -82,42 +112,60 @@ test('an independent offline scanner reads the generated UTF-8 symbol', t => {
 test('pending and failed renders cannot export a previous snapshot', () => {
     const enabled = [];
     const statuses = [];
-    let pending, input = { payload: 'new' };
+    const scanLengths = [];
+    let pending, input = { payload: 'neu🙂' };
+    const options = {};
+    const canvas = {};
     const sandbox = vm.createContext({
         TextEncoder,
-        logoLoad: null, lastPayload: 'previous', lastQr: {}, lastOptions: {}, currentCanvas: {}, renderTimer: null,
-        getInputResult: () => input, getRenderOptions: () => ({}), effectiveEcc: () => 'M',
+        logoLoad: null, exportPreview: { payload: 'previous' }, renderTimer: null,
+        TYPE_LABELS: { text: 'Text' }, currentTab: 'text',
+        getInputResult: () => input, getRenderOptions: () => options, effectiveEcc: () => 'M',
         renderToCanvas: () => {
             if (input.payload === 'bad') throw new Error('render');
-            return { canvas: {} };
+            return { canvas };
         }, qrcodeDiv: { appendChild() {} },
-        clearError() {}, runScanCheck: () => [], setStatus: (...status) => statuses.push(status),
+        clearError() {},
+        runScanCheck: byteLength => {
+            scanLengths.push(byteLength);
+            return [];
+        },
+        setStatus: (...status) => statuses.push(status),
         setExportEnabled: value => enabled.push(value),
         window: { clearTimeout() {}, setTimeout: fn => { pending = fn; } }, saveSettings() {}, renderGhostPreview() {},
     });
-    vm.runInContext(serializers + encoding + section('function renderPreview()', '// --- Style Presets ---'), sandbox);
+    vm.runInContext(
+        encoding + section('function invalidatePreview()', 'function renderGhostPreview()') +
+        section('function renderPreview()', '// --- Style Presets ---'), sandbox,
+    );
     sandbox.scheduleRender();
     assert.equal(enabled.at(-1), false);
+    assert.equal(sandbox.exportPreview, null);
     pending();
     assert.equal(enabled.at(-1), true);
-    assert.equal(sandbox.lastPayload, 'new');
+    assert.equal(sandbox.exportPreview.payload, 'neu🙂');
+    assert.equal(sandbox.exportPreview.canvas, canvas);
+    assert.equal(sandbox.exportPreview.options, options);
+    assert.equal(sandbox.exportPreview.type, 'Text');
+    assert.deepEqual(scanLengths, [7]);
     sandbox.logoLoad = {};
     sandbox.scheduleRender();
     pending();
     assert.equal(enabled.at(-1), false, 'a pending logo must not export a provisional symbol');
+    assert.equal(sandbox.exportPreview, null);
     sandbox.logoLoad = null;
     input = { payload: 'ä'.repeat(1166) };
     sandbox.scheduleRender();
     pending();
     assert.equal(enabled.at(-1), false);
+    assert.equal(sandbox.exportPreview, null);
     assert.equal(statuses.at(-1)[1], 'Zu viele Daten');
     assert.match(statuses.at(-1)[2], /2331 UTF-8-Bytes/);
     input = { payload: 'bad' };
     sandbox.scheduleRender();
     pending();
     assert.equal(enabled.at(-1), false);
-    assert.equal(sandbox.lastPayload, '');
-    assert.equal(sandbox.currentCanvas, null);
+    assert.equal(sandbox.exportPreview, null);
     assert.equal(statuses.at(-1)[1], 'QR-Code konnte nicht erstellt werden');
 });
 
@@ -235,7 +283,7 @@ test('styled EPS exports retain continuous finder patterns at print resolution',
     const dir = fs.mkdtempSync(path.join(tmpdir(), 'qr-eps-readback-'));
     try {
         const eps = path.join(dir, 'symbol.eps'), raster = path.join(dir, 'symbol.png');
-        fs.writeFileSync(eps, encoder.buildEps(encoder.createQRMatrix(value, 'H'), {
+        fs.writeFileSync(eps, encoder.buildEps(createMatrix(value, 'H'), {
             outputSize: 512, quietZone: 4, fgColor: '#6c5ce7', bgColor: '#ffffff',
             moduleScale: 0.92, qrStyle: 'rounded', transparentBackground: false,
         }));
@@ -259,7 +307,7 @@ test('SVG gradients span the whole symbol like the canvas preview', () => {
         outputSize: 512, quietZone: 4, fgColor: '#222222', bgColor: '#ffffff',
         moduleScale: 1, useGradient: true, gradientColor: '#555555',
     };
-    const qr = encoder.createQRMatrix('gradient', 'M');
+    const qr = createMatrix('gradient');
     const linear = sandbox.buildSvg(qr, { ...options, gradientType: 'linear' });
     assert.equal(linear.match(/<linearGradient[^>]+>/)?.[0],
         '<linearGradient id="qrGradient" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="512" y2="512">');
@@ -278,7 +326,7 @@ test('SVG exports escape badge text and replace invalid XML characters', () => {
         serializers + section('function getCenterClearRect(', 'function drawModule(') +
         section('function trimNumber(', 'function hexToRgb('), sandbox,
     );
-    const svg = sandbox.buildSvg(encoder.createQRMatrix('badge', 'M'), {
+    const svg = sandbox.buildSvg(createMatrix('badge'), {
         outputSize: 512, quietZone: 4, fgColor: '#111827', bgColor: '#ffffff',
         moduleScale: 1, useBadge: true, badgeText: `A<&"'\u0001\ufffe\ud800🙂`, logoSize: 0.18,
     });
@@ -288,7 +336,7 @@ test('SVG exports escape badge text and replace invalid XML characters', () => {
 
 test('canvas export rejects empty blobs and unexpected media types', async () => {
     const sandbox = vm.createContext({});
-    vm.runInContext(section('function canvasToBlob(', 'function downloadBlob('), sandbox);
+    vm.runInContext(section('function canvasToBlob(', 'function buildExportBlob('), sandbox);
     const png = new Blob(['image'], { type: 'image/png' });
     const exportBlob = blob => sandbox.canvasToBlob({ toBlob: callback => callback(blob) }, 'image/png');
     assert.equal(await exportBlob(png), png);
@@ -311,37 +359,132 @@ test('an invalid saved export format falls back to PNG', () => {
     }
 });
 
-test('PNG export history records the tab active when the download started', async () => {
-    let click, finishEncoding;
+function loadExportActions(overrides = {}) {
+    const clicks = {};
     const history = [], downloads = [];
-    const canvas = {};
+    const errors = [], statuses = [];
     const sandbox = vm.createContext({
-        downloadBtn: { disabled: false, addEventListener: (_, listener) => { click = listener; } },
-        currentCanvas: canvas, lastQr: {}, lastOptions: {}, selectedFormat: 'png', currentTab: 'wifi',
-        TYPE_LABELS: { wifi: 'WLAN', text: 'Text' },
+        Blob, File,
+        downloadBtn: { disabled: false, addEventListener: (_, listener) => { clicks.download = listener; } },
+        shareBtn: { disabled: false, addEventListener: (_, listener) => { clicks.share = listener; } },
+        exportPreview: { canvas: {}, qr: {}, options: {}, type: 'WLAN', payload: 'Café 🙂' },
+        selectedFormat: 'png',
         getTimestampSuffix: () => 'timestamp',
-        canvasToBlob: (sourceCanvas, mime) => {
-            assert.equal(sourceCanvas, canvas);
-            assert.equal(mime, 'image/png');
-            return new Promise(resolve => { finishEncoding = resolve; });
-        },
         downloadBlob: (blob, filename) => downloads.push({ blob, filename }),
-        getHistory: () => [],
-        saveHistory: items => history.push(...items),
+        getHistory: () => history.slice(),
+        saveHistory: items => history.splice(0, history.length, ...items),
         renderHistory() {},
-        showError: message => assert.fail(message),
+        showError: message => errors.push(message),
+        setStatus: (...status) => statuses.push(status),
+        ...overrides,
     });
-    vm.runInContext(section('function recordExport(', '// --- Reset + Undo ---') +
-        section("downloadBtn.addEventListener('click'", "shareBtn.addEventListener('click'"), sandbox);
-    const pending = click();
-    sandbox.currentTab = 'text';
-    sandbox.currentCanvas = {};
+    vm.runInContext(
+        section('function canvasToBlob(', 'function downloadBlob(') +
+        section('function recordExport(', '// --- Reset + Undo ---') +
+        section("downloadBtn.addEventListener('click'", '// --- Init ---'), sandbox,
+    );
+    return { sandbox, clicks, history, downloads, errors, statuses };
+}
+
+test('PNG download keeps the format and history type of its starting preview', async () => {
+    let finishEncoding;
+    const { sandbox, clicks, history, downloads, errors } = loadExportActions();
+    sandbox.exportPreview.canvas.toBlob = (callback, mime) => {
+        assert.equal(mime, 'image/png');
+        finishEncoding = callback;
+    };
+    const pending = clicks.download();
+    sandbox.exportPreview = { canvas: {}, type: 'Text' };
     sandbox.selectedFormat = 'svg';
-    const blob = {};
+    const blob = new Blob(['image'], { type: 'image/png' });
     finishEncoding(blob);
     await pending;
+    assert.deepEqual(errors, []);
     assert.deepEqual(downloads, [{ blob, filename: 'qrcode-timestamp.png' }]);
     assert.equal(history.length, 1);
     assert.equal(history[0].format, 'png');
     assert.equal(history[0].type, 'WLAN');
+});
+
+test('download reports failures only for the current preview', async () => {
+    const { sandbox, clicks, errors, downloads, history } = loadExportActions();
+    let finishEncoding;
+    sandbox.exportPreview.canvas.toBlob = callback => { finishEncoding = callback; };
+    const stale = clicks.download();
+    sandbox.exportPreview = { canvas: { toBlob: callback => callback(null) } };
+    finishEncoding(null);
+    await stale;
+    assert.deepEqual(errors, []);
+
+    await clicks.download();
+    assert.match(errors[0], /Fehler beim Download/);
+    assert.equal(downloads.length, 0);
+    assert.equal(history.length, 0);
+});
+
+test('clipboard-only browsers can share text without encoding a PNG', async () => {
+    const copied = [];
+    const { sandbox, clicks, errors, statuses } = loadExportActions({
+        navigator: { clipboard: { writeText: value => copied.push(value) } },
+    });
+    let encodes = 0;
+    sandbox.exportPreview.canvas.toBlob = callback => {
+        encodes++;
+        callback(null);
+    };
+    await clicks.share();
+    assert.deepEqual(copied, ['Café 🙂']);
+    assert.equal(encodes, 0);
+    assert.equal(statuses[0][1], 'Inhalt kopiert');
+    assert.deepEqual(errors, []);
+});
+
+test('native sharing uses the preview PNG and falls back when file sharing is declined', async () => {
+    const copied = [], shared = [];
+    let supportsFiles = true;
+    const { sandbox, clicks, errors } = loadExportActions({
+        navigator: {
+            canShare: () => supportsFiles,
+            share: content => shared.push(content),
+            clipboard: { writeText: value => copied.push(value) },
+        },
+    });
+    const blob = new Blob(['image'], { type: 'image/png' });
+    sandbox.exportPreview.canvas.toBlob = callback => callback(blob);
+    await clicks.share();
+    const [file] = shared[0].files;
+    assert.equal(file.name, 'qrcode-timestamp.png');
+    assert.equal(file.type, 'image/png');
+    assert.equal(await file.text(), 'image');
+    assert.deepEqual(copied, []);
+
+    supportsFiles = false;
+    await clicks.share();
+    assert.equal(shared.length, 1);
+    assert.deepEqual(copied, ['Café 🙂']);
+    assert.deepEqual(errors, []);
+});
+
+test('completed clipboard work cannot set feedback on a newer preview', async () => {
+    let finish;
+    const navigator = {
+        clipboard: {
+            writeText: () => new Promise((resolve, reject) => { finish = { resolve, reject }; }),
+        },
+    };
+    const { sandbox, clicks, errors, statuses } = loadExportActions({ navigator });
+    for (const error of [null, new Error('clipboard unavailable')]) {
+        const copying = clicks.share();
+        sandbox.exportPreview = { payload: 'Neuer Inhalt' };
+        if (error) finish.reject(error);
+        else finish.resolve();
+        await copying;
+    }
+    assert.deepEqual(statuses, []);
+    assert.deepEqual(errors, []);
+
+    const current = clicks.share();
+    finish.reject(new Error('clipboard unavailable'));
+    await current;
+    assert.match(errors[0], /Teilen ist in diesem Browser nicht verfuegbar/);
 });

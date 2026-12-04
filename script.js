@@ -134,10 +134,7 @@ let colorMode = 'gradient';
 let uploadedLogo = null;
 let logoLoad = null;
 let selectedFormat = 'png';
-let lastPayload = '';
-let lastQr = null;
-let lastOptions = null;
-let currentCanvas = null;
+let exportPreview = null;
 let renderTimer = null;
 let undoSnapshot = null;
 let undoTimer = null;
@@ -539,16 +536,19 @@ qrcode.stringToBytes = value => qrTextEncoder.encode(value);
 
 class QrCapacityError extends RangeError {}
 
-function createQRMatrix(text, ecc) {
+function prepareQrSymbol(text, ecc) {
     const limit = QR_BYTE_LIMITS.get(ecc);
     if (!limit) throw new RangeError('Ungueltige Fehlerkorrekturstufe.');
-    if (text.length > limit || qrTextEncoder.encode(text).length > limit) {
+    // UTF-8 needs at least one byte per UTF-16 code unit.
+    const bytes = text.length <= limit ? qrTextEncoder.encode(text) : null;
+    if (!bytes || bytes.length > limit) {
         throw new QrCapacityError(`Maximal ${limit} UTF-8-Bytes bei Fehlerkorrektur ${ecc}. Kuerze den Inhalt.`);
     }
+    const payload = wellFormedText(text);
     const qr = qrcode(0, ecc);
-    qr.addData(text, 'Byte');
+    qr.addData(payload, 'Byte');
     qr.make();
-    return qr;
+    return { qr, payload, byteLength: bytes.length };
 }
 
 function effectiveEcc() {
@@ -1020,6 +1020,21 @@ function canvasToBlob(canvas, type) {
     });
 }
 
+function buildExportBlob({ canvas, qr, options }, format) {
+    switch (format) {
+        case 'svg':
+            return new Blob([buildSvg(qr, options)], { type: 'image/svg+xml;charset=utf-8' });
+        case 'pdf':
+            return buildPdfBlob(canvas);
+        case 'eps':
+            return new Blob([buildEps(qr, options)], { type: 'application/postscript' });
+        case 'png':
+            return canvasToBlob(canvas, 'image/png');
+        default:
+            throw new Error('Unsupported export format');
+    }
+}
+
 function downloadBlob(blob, filename) {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -1047,7 +1062,7 @@ function contrastRatio(hexA, hexB) {
     return (lighter + 0.05) / (darker + 0.05);
 }
 
-function runScanCheck(payload, options, ecc) {
+function runScanCheck(byteLength, options, ecc) {
     const warnings = [];
     const bg = options.transparentBackground ? '#ffffff' : options.bgColor;
     const fgWorst = options.useGradient
@@ -1068,7 +1083,7 @@ function runScanCheck(payload, options, ecc) {
         }
     }
 
-    if (qrTextEncoder.encode(payload).length > 1000) {
+    if (byteLength > 1000) {
         warnings.push('Sehr viele Daten - der Code wird feinteilig und braucht eine groessere Darstellung.');
     }
 
@@ -1082,10 +1097,15 @@ function setExportEnabled(enabled) {
     shareBtn.disabled = !enabled;
 }
 
+function invalidatePreview() {
+    exportPreview = null;
+    setExportEnabled(false);
+}
+
 function renderGhostPreview() {
     try {
         const options = getRenderOptions();
-        const qr = createQRMatrix(GHOST_PAYLOAD, 'M');
+        const { qr } = prepareQrSymbol(GHOST_PAYLOAD, 'M');
         const { canvas } = renderToCanvas(qr, options);
         canvas.classList.add('ghost');
         qrcodeDiv.innerHTML = '';
@@ -1096,11 +1116,7 @@ function renderGhostPreview() {
 }
 
 function renderPreview() {
-    lastPayload = '';
-    lastQr = null;
-    lastOptions = null;
-    currentCanvas = null;
-    setExportEnabled(false);
+    invalidatePreview();
     try {
         const result = getInputResult();
         if (!result.payload) {
@@ -1111,22 +1127,21 @@ function renderPreview() {
 
         const options = getRenderOptions();
         const ecc = effectiveEcc();
-        const qr = createQRMatrix(result.payload, ecc);
+        const { qr, payload, byteLength } = prepareQrSymbol(result.payload, ecc);
         const { canvas } = renderToCanvas(qr, options);
-        const warnings = runScanCheck(result.payload, options, ecc);
+        const warnings = runScanCheck(byteLength, options, ecc);
         qrcodeDiv.innerHTML = '';
         qrcodeDiv.appendChild(canvas);
-        currentCanvas = canvas;
-        lastQr = qr;
-        lastPayload = wellFormedText(result.payload);
-        lastOptions = options;
-        setExportEnabled(!logoLoad);
         clearError();
 
         if (warnings.length) {
             setStatus('warn', 'Eingeschraenkt scanbar', warnings[0]);
         } else {
             setStatus('ok', 'Gut scanbar', 'Dein QR-Code ist bereit zum Download.');
+        }
+        if (!logoLoad) {
+            exportPreview = { qr, payload, options, canvas, type: TYPE_LABELS[currentTab] || 'QR' };
+            setExportEnabled(true);
         }
     } catch (error) {
         renderGhostPreview();
@@ -1139,7 +1154,7 @@ function renderPreview() {
 }
 
 function scheduleRender() {
-    setExportEnabled(false);
+    invalidatePreview();
     window.clearTimeout(renderTimer);
     renderTimer = window.setTimeout(() => {
         renderPreview();
@@ -1151,7 +1166,7 @@ function scheduleRender() {
 
 function renderPresetThumb(canvasHost, preset) {
     try {
-        const qr = createQRMatrix('QR-CODE', 'M');
+        const { qr } = prepareQrSymbol('QR-CODE', 'M');
         const { canvas } = renderToCanvas(qr, {
             fgColor: preset.fg,
             bgColor: preset.bg,
@@ -1517,10 +1532,7 @@ function showUndoToast() {
 function resetApp() {
     stopLogoLoad();
     undoSnapshot = captureSnapshot();
-    lastPayload = '';
-    lastQr = null;
-    lastOptions = null;
-    currentCanvas = null;
+    invalidatePreview();
     [
         qrText, plainText, wifiSsid, wifiPassword, emailTo, emailSubject, emailBody,
         phoneNumber, smsPhone, smsMessage, vcardFirst, vcardLast, vcardOrg, vcardPhone,
@@ -1695,64 +1707,43 @@ function getTimestampSuffix() {
     return `${date}-${time}`;
 }
 
-// Download with Error Handling
 downloadBtn.addEventListener('click', async () => {
-    if (downloadBtn.disabled) return;
+    const preview = exportPreview;
+    if (downloadBtn.disabled || !preview) return;
+    const format = selectedFormat;
     try {
-        if (!currentCanvas || !lastQr || !lastOptions) {
-            showError('Bitte gib zuerst einen Inhalt ein.');
-            return;
+        const filename = `qrcode-${getTimestampSuffix()}.${format}`;
+        const blob = await buildExportBlob(preview, format);
+        downloadBlob(blob, filename);
+        recordExport(format, preview.type);
+    } catch {
+        if (exportPreview === preview) {
+            showError('Fehler beim Download. Bitte versuche es erneut.');
         }
-
-        const format = selectedFormat;
-        const timestamp = getTimestampSuffix();
-        const type = TYPE_LABELS[currentTab] || 'QR';
-        let blob;
-        switch (format) {
-            case 'svg':
-                blob = new Blob([buildSvg(lastQr, lastOptions)], { type: 'image/svg+xml;charset=utf-8' });
-                break;
-            case 'pdf':
-                blob = buildPdfBlob(currentCanvas);
-                break;
-            case 'eps':
-                blob = new Blob([buildEps(lastQr, lastOptions)], { type: 'application/postscript' });
-                break;
-            case 'png':
-                blob = await canvasToBlob(currentCanvas, 'image/png');
-                break;
-            default:
-                throw new Error('Unsupported export format');
-        }
-
-        downloadBlob(blob, `qrcode-${timestamp}.${format}`);
-        recordExport(format, type);
-    } catch (err) {
-        showError('Fehler beim Download. Bitte versuche es erneut.');
     }
 });
 
 shareBtn.addEventListener('click', async () => {
-    if (shareBtn.disabled) return;
-    const payload = lastPayload;
+    const preview = exportPreview;
+    if (shareBtn.disabled || !preview) return;
     try {
-        if (!payload || !currentCanvas) {
-            showError('Bitte gib zuerst einen Inhalt ein.');
-            return;
+        if (typeof navigator.share === 'function' && typeof navigator.canShare === 'function') {
+            const blob = await buildExportBlob(preview, 'png');
+            const files = [new File([blob], `qrcode-${getTimestampSuffix()}.png`, { type: 'image/png' })];
+            if (navigator.canShare({ files })) {
+                await navigator.share({ files, title: 'QR-Code' });
+                return;
+            }
         }
 
-        const blob = await canvasToBlob(currentCanvas, 'image/png');
-        const file = new File([blob], `qrcode-${getTimestampSuffix()}.png`, { type: 'image/png' });
-
-        if (navigator.canShare && navigator.canShare({ files: [file] })) {
-            await navigator.share({ files: [file], title: 'QR-Code' });
-            return;
+        await navigator.clipboard.writeText(preview.payload);
+        if (exportPreview === preview) {
+            setStatus('ok', 'Inhalt kopiert', 'Der QR-Inhalt wurde in die Zwischenablage kopiert.');
         }
-
-        await navigator.clipboard.writeText(payload);
-        setStatus('ok', 'Inhalt kopiert', 'Der QR-Inhalt wurde in die Zwischenablage kopiert.');
-    } catch (err) {
-        showError('Teilen ist in diesem Browser nicht verfuegbar.');
+    } catch {
+        if (exportPreview === preview) {
+            showError('Teilen ist in diesem Browser nicht verfuegbar.');
+        }
     }
 });
 
