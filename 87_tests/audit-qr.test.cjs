@@ -74,17 +74,47 @@ test('structured payloads escape separators and normalize malformed Unicode', ()
     assert.throws(() => createMatrix(sandbox.getEmailInput().payload), /2331 UTF-8-Bytes/);
 });
 
-test('scan density warning uses UTF-8 bytes at the 1000-byte boundary', () => {
+test('Wi-Fi keeps SSID whitespace and omits the password for open networks', () => {
+    const sandbox = vm.createContext({
+        wifiSsid: { value: '  Gäste; West  ' }, wifiPassword: { value: 'p:ass' },
+        wifiHidden: { checked: true }, wifiSecurity: { value: 'WPA' },
+    });
+    vm.runInContext(serializers + section('function getWifiInput(', 'function getEmailInput('), sandbox);
+    assert.equal(sandbox.getWifiInput().payload, 'WIFI:T:WPA;S:  Gäste\\; West  ;P:p\\:ass;H:true;;');
+    sandbox.wifiSecurity.value = 'nopass';
+    assert.equal(sandbox.getWifiInput().payload, 'WIFI:T:nopass;S:  Gäste\\; West  ;H:true;;');
+    sandbox.wifiSsid.value = '';
+    assert.equal(sandbox.getWifiInput().payload, null);
+});
+
+function loadScanCheck() {
     const sandbox = vm.createContext({});
     vm.runInContext(
         section('function hexToRgb(', 'function buildEps(') +
         section('function relativeLuminance(', '// --- Live Rendering ---'), sandbox,
     );
+    return sandbox.runScanCheck;
+}
+
+test('scan density warning uses UTF-8 bytes at the 1000-byte boundary', () => {
+    const check = loadScanCheck();
     const options = { fgColor: '#111827', bgColor: '#ffffff' };
     const emoji = '🙂'.repeat(250);
-    const scan = text => sandbox.runScanCheck(encoder.prepareQrSymbol(text, 'M').byteLength, options, 'M');
+    const scan = text => check(encoder.prepareQrSymbol(text, 'M').byteLength, options, 'M');
     assert.equal(scan(emoji).length, 0);
     assert.match(scan(emoji + 'x')[0], /Sehr viele Daten/);
+});
+
+test('scan check distinguishes weak and inverted contrast across both gradient stops', () => {
+    const check = loadScanCheck();
+    const scan = options => check(10, { fgColor: '#000000', bgColor: '#808080', ...options }, 'M');
+    assert.equal(scan({ useGradient: true, gradientColor: '#222222' }).length, 0);
+    assert.match(scan({ useGradient: true, gradientColor: '#707070' })[0], /Kontrast ist gering/);
+    assert.match(scan({ useGradient: true, gradientColor: '#ffffff' })[0], /Kontrast ist gering/);
+    assert.match(scan({ fgColor: '#ffffff', useGradient: true, gradientColor: '#000000' })[0], /Kontrast ist gering/);
+    assert.match(scan({ fgColor: '#eeeeee', useGradient: true, gradientColor: '#ffffff' })[0], /invertierte Codes/);
+    assert.match(scan({ fgColor: '#808080' })[0], /Kontrast ist gering/);
+    assert.equal(scan({ transparentBackground: true, bgColor: '#000000' }).length, 0);
 });
 
 test('an independent offline scanner reads the generated UTF-8 symbol', t => {
@@ -297,21 +327,26 @@ test('styled EPS exports retain continuous finder patterns at print resolution',
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('SVG gradients span the whole symbol like the canvas preview', () => {
+function loadSvgBuilder() {
     const sandbox = vm.createContext({});
     vm.runInContext(
-        serializers + section('function getCenterClearRect(', 'function drawModule(') +
+        serializers + section('function paintLightArea(', 'function drawModule(') +
         section('function trimNumber(', 'function hexToRgb('), sandbox,
     );
+    return sandbox.buildSvg;
+}
+
+test('SVG gradients span the whole symbol like the canvas preview', () => {
+    const buildSvg = loadSvgBuilder();
     const options = {
         outputSize: 512, quietZone: 4, fgColor: '#222222', bgColor: '#ffffff',
         moduleScale: 1, useGradient: true, gradientColor: '#555555',
     };
     const qr = createMatrix('gradient');
-    const linear = sandbox.buildSvg(qr, { ...options, gradientType: 'linear' });
+    const linear = buildSvg(qr, { ...options, gradientType: 'linear' });
     assert.equal(linear.match(/<linearGradient[^>]+>/)?.[0],
         '<linearGradient id="qrGradient" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="512" y2="512">');
-    const radial = sandbox.buildSvg(qr, { ...options, gradientType: 'radial' });
+    const radial = buildSvg(qr, { ...options, gradientType: 'radial' });
     assert.equal(radial.match(/<radialGradient[^>]+>/)?.[0],
         '<radialGradient id="qrGradient" gradientUnits="userSpaceOnUse" cx="256" cy="256" r="332.8">');
     const firstStop = radial.match(/<stop offset="([^"]+)" stop-color="#555555"/);
@@ -321,17 +356,32 @@ test('SVG gradients span the whole symbol like the canvas preview', () => {
 });
 
 test('SVG exports escape badge text and replace invalid XML characters', () => {
-    const sandbox = vm.createContext({});
-    vm.runInContext(
-        serializers + section('function getCenterClearRect(', 'function drawModule(') +
-        section('function trimNumber(', 'function hexToRgb('), sandbox,
-    );
-    const svg = sandbox.buildSvg(createMatrix('badge'), {
+    const buildSvg = loadSvgBuilder();
+    const svg = buildSvg(createMatrix('badge'), {
         outputSize: 512, quietZone: 4, fgColor: '#111827', bgColor: '#ffffff',
         moduleScale: 1, useBadge: true, badgeText: `A<&"'\u0001\ufffe\ud800🙂`, logoSize: 0.18,
     });
     const text = svg.match(/<text [^>]+>([^<]*)<\/text>/)?.[1];
     assert.equal(text, 'A&lt;&amp;&quot;&apos;\ufffd\ufffd\ufffd🙂');
+});
+
+test('SVG fits portrait and landscape logos and sizes the matte to the fitted logo', () => {
+    const buildSvg = loadSvgBuilder();
+    const qr = createMatrix('logo');
+    const src = 'data:image/png;base64,QQ==';
+    const options = {
+        outputSize: 400, quietZone: 4, fgColor: '#111827', bgColor: '#ffffff',
+        moduleScale: 1, useBadge: true, badgeText: 'QR', logoSize: 0.25,
+    };
+    for (const [naturalWidth, naturalHeight, image, matte] of [
+        [32, 256, 'x="193.75" y="150" width="12.5" height="100"', 'x="185.75" y="142" width="28.5" height="116"'],
+        [256, 32, 'x="150" y="193.75" width="100" height="12.5"', 'x="142" y="185.75" width="116" height="28.5"'],
+    ]) {
+        const svg = buildSvg(qr, { ...options, logo: { src, naturalWidth, naturalHeight } });
+        assert.ok(svg.includes(`<image href="${src}" ${image}`));
+        assert.ok(svg.includes(`<rect ${matte} rx="14" ry="14" fill="#ffffff"/>`));
+        assert.ok(!svg.includes('<text '));
+    }
 });
 
 test('canvas export rejects empty blobs and unexpected media types', async () => {
@@ -357,6 +407,27 @@ test('an invalid saved export format falls back to PNG', () => {
         assert.equal(sandbox.downloadBtn.textContent, 'Herunterladen (PNG)');
         assert.equal(sandbox.pixelSize.disabled, false);
     }
+});
+
+test('invalid saved render selections keep defaults and valid legacy values restore', () => {
+    const select = (value, ...allowed) => ({ value, options: [value, ...allowed].map(value => ({ value })) });
+    const sandbox = vm.createContext({
+        SETTINGS_KEY: 'test', suppressPersist: false,
+        fgColor: {}, bgColor: {}, gradientColor: {}, moduleScale: {}, useBadge: {},
+        gradientType: select('linear', 'radial'), qrStyle: select('rounded', 'square'),
+        finderStyle: select('rounded', 'square'), eccLevel: select('auto', 'H'),
+        quietZone: select('4', '2', '6'), pixelSize: select('512', '256', '1024', '2048'),
+        localStorage: { getItem: () => JSON.stringify({
+            quietZone: 6, pixelSize: '9999', finderStyle: 'square', qrStyle: ['square'], gradientType: 'unknown',
+        }) },
+    });
+    vm.runInContext(section('function restoreSettings(', '// --- Format / Export ---'), sandbox);
+    sandbox.restoreSettings();
+    assert.equal(sandbox.pixelSize.value, '512');
+    assert.equal(sandbox.quietZone.value, '6');
+    assert.equal(sandbox.finderStyle.value, 'square');
+    assert.equal(sandbox.qrStyle.value, 'rounded');
+    assert.equal(sandbox.gradientType.value, 'linear');
 });
 
 function loadExportActions(overrides = {}) {

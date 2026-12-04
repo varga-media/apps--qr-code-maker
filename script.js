@@ -450,12 +450,13 @@ function getPlainInput(value, hint) {
 }
 
 function getWifiInput() {
-    const ssid = wifiSsid.value.trim();
+    const ssid = wifiSsid.value;
     if (!ssid) return { payload: null, hint: 'Gib einen Netzwerknamen (SSID) ein.' };
     const escapedSsid = escapeWifiField(ssid);
-    const escapedPassword = escapeWifiField(wifiPassword.value);
+    const security = wifiSecurity.value;
+    const password = security === 'nopass' ? '' : `P:${escapeWifiField(wifiPassword.value)};`;
     const hidden = wifiHidden.checked ? 'true' : 'false';
-    return { payload: `WIFI:T:${wifiSecurity.value};S:${escapedSsid};P:${escapedPassword};H:${hidden};;` };
+    return { payload: `WIFI:T:${security};S:${escapedSsid};${password}H:${hidden};;` };
 }
 
 function getEmailInput() {
@@ -569,9 +570,8 @@ function getRenderOptions() {
         outputSize: parseInt(pixelSize.value, 10),
         quietZone: parseInt(quietZone.value, 10),
         moduleScale: parseInt(moduleScale.value, 10) / 100,
-        logoEnabled: logoEnabled.checked,
+        logo: logoEnabled.checked ? uploadedLogo : null,
         logoSize: parseInt(logoSize.value, 10) / 100,
-        logoSrc: uploadedLogo ? uploadedLogo.src : null,
         useBadge: useBadge.checked,
         badgeText: wellFormedText(badgeText.value.trim().slice(0, 6)) || 'QR'
     };
@@ -626,17 +626,20 @@ function paintLightArea(ctx, x, y, width, height, radius, options) {
     ctx.restore();
 }
 
-// Freizuhaltende Mitte-Zone (Badge/Logo-Matte) in Pixelkoordinaten.
-// Module, die diese Zone schneiden, werden uebersprungen statt von der
-// weissen Matte angeschnitten zu werden.
-function getCenterClearRect(actualSize, options, logoAspect) {
-    const hasLogo = options.logoEnabled && options.logoSrc;
-    if (!hasLogo && !options.useBadge) return null;
-    const targetSize = actualSize * options.logoSize;
-    const padding = Math.max(8, actualSize * 0.018);
-    const w = targetSize + padding * 2;
-    const h = (hasLogo && logoAspect) ? targetSize * logoAspect + padding * 2 : w;
-    return { x: (actualSize - w) / 2, y: (actualSize - h) / 2, w, h };
+function getCenterDecoration(size, { logo, useBadge, logoSize }) {
+    if (!logo && !useBadge) return null;
+    const target = size * logoSize;
+    const scale = logo ? target / Math.max(logo.naturalWidth, logo.naturalHeight) : 1;
+    const w = logo ? logo.naturalWidth * scale : target;
+    const h = logo ? logo.naturalHeight * scale : target;
+    const x = (size - w) / 2;
+    const y = (size - h) / 2;
+    const padding = Math.max(8, size * 0.018);
+    return {
+        x, y, w, h,
+        radius: Math.max(10, size * 0.035),
+        matte: { x: x - padding, y: y - padding, w: w + padding * 2, h: h + padding * 2 },
+    };
 }
 
 function cellIntersectsRect(x, y, cellSize, rect) {
@@ -706,40 +709,23 @@ function drawFinderPatterns(ctx, moduleCount, cellSize, offset, fillStyle, optio
     drawFinderShape(ctx, offset, last, finderSize, options.finderStyle, fillStyle, options);
 }
 
-function drawCenterDecoration(ctx, actualSize, options) {
-    const targetSize = actualSize * options.logoSize;
-    const centerX = actualSize / 2;
-    const centerY = actualSize / 2;
-    const padding = Math.max(8, actualSize * 0.018);
-    const matSize = targetSize + padding * 2;
-    const matX = centerX - matSize / 2;
-    const matY = centerY - matSize / 2;
-    const radius = Math.max(10, actualSize * 0.035);
-
-    if (options.logoEnabled && uploadedLogo) {
-        const aspect = uploadedLogo.height / uploadedLogo.width;
-        const logoW = targetSize;
-        const logoH = targetSize * aspect;
-        const logoX = centerX - logoW / 2;
-        const logoY = centerY - logoH / 2;
-
-        paintLightArea(ctx, logoX - padding, logoY - padding, logoW + padding * 2, logoH + padding * 2, radius, options);
-        ctx.drawImage(uploadedLogo, logoX, logoY, logoW, logoH);
+function drawCenterDecoration(ctx, size, options, decoration) {
+    if (!decoration) return;
+    const { x, y, w, h, radius, matte } = decoration;
+    paintLightArea(ctx, matte.x, matte.y, matte.w, matte.h, radius, options);
+    if (options.logo) {
+        ctx.drawImage(options.logo, x, y, w, h);
         return;
     }
 
-    if (!options.useBadge) return;
-
     ctx.save();
-    paintLightArea(ctx, matX, matY, matSize, matSize, radius, options);
-    const badgeFill = getModuleFill(ctx, actualSize, options);
-    ctx.fillStyle = badgeFill;
-    fillRoundedRect(ctx, centerX - targetSize / 2, centerY - targetSize / 2, targetSize, targetSize, radius);
+    ctx.fillStyle = getModuleFill(ctx, size, options);
+    fillRoundedRect(ctx, x, y, w, h, radius);
     ctx.fillStyle = '#ffffff';
-    ctx.font = `700 ${Math.max(14, Math.floor(targetSize * 0.28))}px Outfit, Arial, sans-serif`;
+    ctx.font = `700 ${Math.max(14, Math.floor(w * 0.28))}px Outfit, Arial, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(options.badgeText, centerX, centerY);
+    ctx.fillText(options.badgeText, size / 2, size / 2);
     ctx.restore();
 }
 
@@ -766,8 +752,8 @@ function renderToCanvas(qr, options) {
     const fillStyle = getModuleFill(ctx, actualSize, options);
     ctx.fillStyle = fillStyle;
 
-    const logoAspect = uploadedLogo ? uploadedLogo.height / uploadedLogo.width : null;
-    const clearRect = getCenterClearRect(actualSize, options, logoAspect);
+    const decoration = getCenterDecoration(actualSize, options);
+    const clearRect = decoration?.matte;
 
     for (let row = 0; row < moduleCount; row++) {
         for (let col = 0; col < moduleCount; col++) {
@@ -780,7 +766,7 @@ function renderToCanvas(qr, options) {
     }
 
     drawFinderPatterns(ctx, moduleCount, cellSize, offset, fillStyle, options);
-    drawCenterDecoration(ctx, actualSize, options);
+    drawCenterDecoration(ctx, actualSize, options, decoration);
 
     return { canvas, ctx, actualSize };
 }
@@ -792,7 +778,8 @@ function trimNumber(value) {
 }
 
 function svgRect(x, y, width, height, radius, fill) {
-    const rx = radius ? ` rx="${trimNumber(radius)}" ry="${trimNumber(radius)}"` : '';
+    const r = Math.min(radius, width / 2, height / 2);
+    const rx = r ? ` rx="${trimNumber(r)}" ry="${trimNumber(r)}"` : '';
     return `<rect x="${trimNumber(x)}" y="${trimNumber(y)}" width="${trimNumber(width)}" height="${trimNumber(height)}"${rx} fill="${fill}"/>`;
 }
 
@@ -863,7 +850,8 @@ function buildSvg(qr, options) {
         parts.push(svgRect(0, 0, size, size, 0, light));
     }
 
-    const clearRect = getCenterClearRect(size, options, null);
+    const decoration = getCenterDecoration(size, options);
+    const clearRect = decoration?.matte;
 
     for (let row = 0; row < moduleCount; row++) {
         for (let col = 0; col < moduleCount; col++) {
@@ -881,19 +869,15 @@ function buildSvg(qr, options) {
     parts.push(svgFinder(last, offset, finderSize, options, fill, light));
     parts.push(svgFinder(offset, last, finderSize, options, fill, light));
 
-    const targetSize = size * options.logoSize;
-    const center = size / 2;
-    const padding = Math.max(8, size * 0.018);
-    const radius = Math.max(10, size * 0.035);
-    if (options.logoEnabled && options.logoSrc) {
-        const mat = targetSize + padding * 2;
-        parts.push(svgRect(center - mat / 2, center - mat / 2, mat, mat, radius, light));
-        parts.push(`<image href="${escapeXml(options.logoSrc)}" x="${trimNumber(center - targetSize / 2)}" y="${trimNumber(center - targetSize / 2)}" width="${trimNumber(targetSize)}" height="${trimNumber(targetSize)}" preserveAspectRatio="xMidYMid meet"/>`);
-    } else if (options.useBadge) {
-        const mat = targetSize + padding * 2;
-        parts.push(svgRect(center - mat / 2, center - mat / 2, mat, mat, radius, light));
-        parts.push(svgRect(center - targetSize / 2, center - targetSize / 2, targetSize, targetSize, radius, fill));
-        parts.push(`<text x="${center}" y="${center}" text-anchor="middle" dominant-baseline="middle" fill="#ffffff" font-family="Outfit, Arial, sans-serif" font-size="${Math.max(14, Math.floor(targetSize * 0.28))}" font-weight="700">${escapeXml(options.badgeText)}</text>`);
+    if (decoration) {
+        const { x, y, w, h, radius, matte } = decoration;
+        parts.push(svgRect(matte.x, matte.y, matte.w, matte.h, radius, light));
+        if (options.logo) {
+            parts.push(`<image href="${escapeXml(options.logo.src)}" x="${trimNumber(x)}" y="${trimNumber(y)}" width="${trimNumber(w)}" height="${trimNumber(h)}" preserveAspectRatio="xMidYMid meet"/>`);
+        } else {
+            parts.push(svgRect(x, y, w, h, radius, fill));
+            parts.push(`<text x="${size / 2}" y="${size / 2}" text-anchor="middle" dominant-baseline="middle" fill="#ffffff" font-family="Outfit, Arial, sans-serif" font-size="${Math.max(14, Math.floor(w * 0.28))}" font-weight="700">${escapeXml(options.badgeText)}</text>`);
+        }
     }
 
     parts.push('</svg>');
@@ -1054,29 +1038,21 @@ function relativeLuminance(hex) {
     return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
 }
 
-function contrastRatio(hexA, hexB) {
-    const la = relativeLuminance(hexA);
-    const lb = relativeLuminance(hexB);
-    const lighter = Math.max(la, lb);
-    const darker = Math.min(la, lb);
-    return (lighter + 0.05) / (darker + 0.05);
-}
-
 function runScanCheck(byteLength, options, ecc) {
     const warnings = [];
-    const bg = options.transparentBackground ? '#ffffff' : options.bgColor;
-    const fgWorst = options.useGradient
-        ? (relativeLuminance(options.gradientColor) > relativeLuminance(options.fgColor)
-            ? options.gradientColor : options.fgColor)
-        : options.fgColor;
+    const bg = relativeLuminance(options.transparentBackground ? '#ffffff' : options.bgColor);
+    const fg = relativeLuminance(options.fgColor);
+    const stop = options.useGradient ? relativeLuminance(options.gradientColor) : fg;
+    const lightest = Math.max(fg, stop);
 
-    if (relativeLuminance(fgWorst) > relativeLuminance(bg)) {
+    // Measure contrast in the dark-on-light direction used for QR codes.
+    if (Math.min(fg, stop) > bg) {
         warnings.push('Vordergrund ist heller als der Hintergrund - viele Scanner lesen invertierte Codes nicht.');
-    } else if (contrastRatio(fgWorst, bg) < 2.5) {
-        warnings.push('Kontrast ist gering - waehle einen dunkleren Vordergrund oder helleren Hintergrund.');
+    } else if ((bg + 0.05) / (lightest + 0.05) < 2.5) {
+        warnings.push('Kontrast ist gering - waehle dunklere QR-Farben oder einen helleren Hintergrund.');
     }
 
-    if (options.logoEnabled && options.logoSrc) {
+    if (options.logo) {
         const coverage = options.logoSize * options.logoSize * 100;
         if (coverage > ECC_CAPACITY[ecc] * 0.6) {
             warnings.push('Logo verdeckt viel Flaeche - verkleinere das Logo oder erhoehe die Fehlerkorrektur.');
@@ -1137,7 +1113,10 @@ function renderPreview() {
         if (warnings.length) {
             setStatus('warn', 'Eingeschraenkt scanbar', warnings[0]);
         } else {
-            setStatus('ok', 'Gut scanbar', 'Dein QR-Code ist bereit zum Download.');
+            const detail = options.transparentBackground
+                ? 'Die Kontrastpruefung bezieht sich auf einen weissen Untergrund.'
+                : 'Dein QR-Code ist bereit zum Download.';
+            setStatus('ok', 'Gut scanbar', detail);
         }
         if (!logoLoad) {
             exportPreview = { qr, payload, options, canvas, type: TYPE_LABELS[currentTab] || 'QR' };
@@ -1179,9 +1158,8 @@ function renderPresetThumb(canvasHost, preset) {
             outputSize: 96,
             quietZone: 2,
             moduleScale: 0.92,
-            logoEnabled: false,
+            logo: null,
             logoSize: 0.2,
-            logoSrc: null,
             useBadge: false,
             badgeText: 'QR'
         });
@@ -1397,13 +1375,15 @@ function restoreSettings() {
     if (saved.fg) fgColor.value = saved.fg;
     if (saved.bg) bgColor.value = saved.bg;
     if (saved.gradient) gradientColor.value = saved.gradient;
-    if (saved.gradientType) gradientType.value = saved.gradientType;
-    if (saved.qrStyle) qrStyle.value = saved.qrStyle;
-    if (saved.finderStyle) finderStyle.value = saved.finderStyle;
-    if (saved.ecc) eccLevel.value = saved.ecc;
-    if (saved.quietZone) quietZone.value = saved.quietZone;
+    for (const [select, setting] of [
+        [gradientType, saved.gradientType], [qrStyle, saved.qrStyle],
+        [finderStyle, saved.finderStyle], [eccLevel, saved.ecc],
+        [quietZone, saved.quietZone], [pixelSize, saved.pixelSize],
+    ]) {
+        const value = typeof setting === 'number' ? String(setting) : setting;
+        if (Array.from(select.options).some(option => option.value === value)) select.value = value;
+    }
     if (saved.moduleScale) moduleScale.value = saved.moduleScale;
-    if (saved.pixelSize) pixelSize.value = saved.pixelSize;
     if (typeof saved.useBadge === 'boolean') useBadge.checked = saved.useBadge;
     if (saved.colorMode) setColorMode(saved.colorMode, { silent: true });
     if (saved.preset) currentPreset = saved.preset;
