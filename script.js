@@ -325,6 +325,25 @@ function readLogoFile(file, method, signal) {
     });
 }
 
+function canonicalizeLogoSource(image) {
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+        return image.src;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+        throw new Error('Canvas-Kontext fuer Logo-Verarbeitung nicht verfuegbar.');
+    }
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/png');
+    if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,')) {
+        throw new Error('Logo konnte nicht sicher als Rasterbild konvertiert werden.');
+    }
+    return dataUrl;
+}
+
 async function changeLogo(file) {
     stopLogoLoad();
     const load = file ? new AbortController() : null;
@@ -353,6 +372,7 @@ async function changeLogo(file) {
         }
         signal.throwIfAborted();
         validateImageDimensions(image.naturalWidth, image.naturalHeight);
+        image.svgSrc = canonicalizeLogoSource(image);
         uploadedLogo = image;
         logoName.textContent = file.name;
         clearError();
@@ -501,15 +521,25 @@ function getEmailInput() {
     return { payload: `mailto:${encodeUriField(to)}${query ? `?${query}` : ''}` };
 }
 
+function isValidPhoneSyntax(phone) {
+    return !/[\r\n\u0000]/.test(phone) && /^\+?[0-9().\-\s]+$/.test(phone) && /[0-9]/.test(phone);
+}
+
 function getPhoneInput() {
     const phone = phoneNumber.value.trim();
     if (!phone) return { payload: null, hint: 'Gib eine Telefonnummer ein.' };
+    if (!isValidPhoneSyntax(phone)) {
+        return { payload: null, hint: 'Gib eine gueltige Telefonnummer ein (z. B. +43 660 1234567).' };
+    }
     return { payload: `tel:${phone.replace(/\s+/g, '')}` };
 }
 
 function getSmsInput() {
     const phone = smsPhone.value.trim();
     if (!phone) return { payload: null, hint: 'Gib eine Telefonnummer fuer SMS ein.' };
+    if (!isValidPhoneSyntax(phone)) {
+        return { payload: null, hint: 'Gib eine gueltige Telefonnummer fuer SMS ein (z. B. +43 660 1234567).' };
+    }
     return { payload: `SMSTO:${phone.replace(/\s+/g, '')}:${smsMessage.value}` };
 }
 
@@ -924,7 +954,10 @@ function buildSvg(qr, options) {
         const { x, y, w, h, radius, matte } = decoration;
         parts.push(svgRect(matte.x, matte.y, matte.w, matte.h, radius, light));
         if (options.logo) {
-            parts.push(`<image href="${escapeXml(options.logo.src)}" x="${trimNumber(x)}" y="${trimNumber(y)}" width="${trimNumber(w)}" height="${trimNumber(h)}" preserveAspectRatio="xMidYMid meet"/>`);
+            const logoHref = options.logo.svgSrc || options.logo.src;
+            if (typeof logoHref === 'string' && /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(logoHref)) {
+                parts.push(`<image href="${escapeXml(logoHref)}" x="${trimNumber(x)}" y="${trimNumber(y)}" width="${trimNumber(w)}" height="${trimNumber(h)}" preserveAspectRatio="xMidYMid meet"/>`);
+            }
         } else {
             parts.push(svgRect(x, y, w, h, radius, fill));
             parts.push(`<text x="${trimNumber(size / 2)}" y="${trimNumber(size / 2)}" text-anchor="middle" dominant-baseline="middle" fill="#ffffff" font-family="Outfit, Arial, sans-serif" font-size="${Math.max(14, Math.floor(w * 0.28))}" font-weight="700">${escapeXml(options.badgeText)}</text>`);
@@ -1012,12 +1045,21 @@ function buildPdfBlob(canvas) {
     pdfCanvas.width = canvas.width;
     pdfCanvas.height = canvas.height;
     const ctx = pdfCanvas.getContext('2d');
+    if (!ctx) {
+        throw new Error('Canvas-Kontext fuer PDF-Export nicht verfuegbar.');
+    }
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, pdfCanvas.width, pdfCanvas.height);
     ctx.drawImage(canvas, 0, 0);
 
     const dataUrl = pdfCanvas.toDataURL('image/jpeg', 0.95);
-    const jpgBinary = atob(dataUrl.split(',')[1]);
+    if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/jpeg;base64,')) {
+        throw new Error('JPEG-Kodierung fuer PDF-Export nicht verfuegbar.');
+    }
+    const jpgBinary = atob(dataUrl.slice('data:image/jpeg;base64,'.length));
+    if (!jpgBinary) {
+        throw new Error('JPEG-Kodierung fuer PDF-Export lieferte leere Daten.');
+    }
     const pageSize = 612;
     const imageSize = 480;
     const imageOffset = (pageSize - imageSize) / 2;

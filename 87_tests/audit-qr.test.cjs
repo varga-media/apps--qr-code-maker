@@ -1044,3 +1044,114 @@ test('scan check handles malformed hex colors without producing NaN contrast byp
     assert.equal(warnings.length, 1);
     assert.match(warnings[0], /Kontrast ist gering/);
 });
+
+test('logo canonicalization strips raw file metadata before SVG embedding and rejects non-raster hrefs', async () => {
+    const rawWithExif = 'data:image/jpeg;base64,RAW_EXIF_GPS_MARKER';
+    const cleanPng = 'data:image/png;base64,Q0xFQU4=';
+    const drawn = [];
+    const sandbox = vm.createContext({
+        AbortController, logoLoad: null, uploadedLogo: null,
+        MAX_IMAGE_DIMENSION: 4096, MAX_IMAGE_PIXELS: 8_000_000, MAX_FILE_SIZE: 5 * 1024 * 1024,
+        ALLOWED_IMAGE_TYPES: ['image/png'],
+        logoName: {}, logoInput: {}, updateLogoState() {}, scheduleRender() {},
+        showError() {}, clearError() {},
+        document: {
+            createElement(tag) {
+                assert.equal(tag, 'canvas');
+                return {
+                    width: 0, height: 0,
+                    getContext: () => ({ drawImage: (...args) => drawn.push(args) }),
+                    toDataURL: mime => (mime === 'image/png' ? cleanPng : ''),
+                };
+            },
+        },
+        FileReader: class {
+            readAsArrayBuffer(file) { this.result = file.header; this.onload(); this.onloadend(); }
+            readAsDataURL() { this.result = rawWithExif; this.onload(); this.onloadend(); }
+        },
+        Image: class {
+            naturalWidth = 64;
+            naturalHeight = 32;
+            removeAttribute() {}
+            decode() { return Promise.resolve(); }
+        },
+    });
+    vm.runInContext(section('function validateImageFile(', '// --- Content Type Selection'), sandbox);
+    await sandbox.changeLogo({ name: 'photo.png', size: 33, type: 'image/png', header: pngHeader(64, 32) });
+    assert.equal(drawn.length, 1);
+    assert.equal(sandbox.uploadedLogo.svgSrc, cleanPng);
+
+    const buildSvg = loadSvgBuilder();
+    const qr = createMatrix('logo-metadata-strip');
+    const options = {
+        outputSize: 400, quietZone: 4, fgColor: '#111827', bgColor: '#ffffff',
+        moduleScale: 1, useBadge: false, logoSize: 0.25,
+    };
+    const svg = buildSvg(qr, { ...options, logo: sandbox.uploadedLogo });
+    assert.ok(svg.includes(`href="${cleanPng}"`));
+    assert.ok(!svg.includes('RAW_EXIF_GPS_MARKER'));
+
+    const unsafeSvg = buildSvg(qr, {
+        ...options,
+        logo: { src: 'javascript:alert(1)', naturalWidth: 64, naturalHeight: 32 },
+    });
+    assert.ok(!unsafeSvg.includes('<image '));
+    assert.ok(!unsafeSvg.includes('javascript:'));
+});
+
+test('phone and SMS builders reject delimiter injection and non-phone strings', () => {
+    const field = value => ({ value });
+    const sandbox = vm.createContext({
+        emailTo: field(''), emailSubject: field(''), emailBody: field(''),
+        phoneNumber: field('+43 660 1234567'),
+        smsPhone: field('+43 660 1234567'),
+        smsMessage: field('Hallo: Welt'),
+    });
+    vm.runInContext(
+        section('function getEmailInput(', 'function getVCardInput('),
+        sandbox,
+    );
+    assert.equal(sandbox.getPhoneInput().payload, 'tel:+436601234567');
+    assert.equal(sandbox.getSmsInput().payload, 'SMSTO:+436601234567:Hallo: Welt');
+
+    for (const bad of ['+43660:injected', '+43660\r\nfoo', 'abc-not-a-phone', '---', '+43660\u00001']) {
+        sandbox.phoneNumber.value = bad;
+        sandbox.smsPhone.value = bad;
+        assert.equal(sandbox.getPhoneInput().payload, null, bad);
+        assert.equal(sandbox.getSmsInput().payload, null, bad);
+    }
+});
+
+test('PDF builder rejects non-JPEG data URLs and missing canvas contexts instead of emitting corrupt PDFs', () => {
+    let fakeDataUrl = 'data:image/png;base64,iVBORw0KGgo=';
+    const sandbox = vm.createContext({
+        atob: value => Buffer.from(value, 'base64').toString('binary'),
+        Blob,
+        Uint8Array,
+        document: {
+            createElement: () => ({
+                width: 0, height: 0,
+                getContext: () => ({ fillStyle: '', fillRect() {}, drawImage() {} }),
+                toDataURL: () => fakeDataUrl,
+            }),
+        },
+    });
+    vm.runInContext(section('function buildPdfBlob(', 'function downloadBlob('), sandbox);
+    assert.throws(() => sandbox.buildPdfBlob({ width: 128, height: 128 }), /JPEG-Kodierung/);
+
+    fakeDataUrl = 'data:image/jpeg;base64,' + Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64');
+    const blob = sandbox.buildPdfBlob({ width: 128, height: 128 });
+    assert.equal(blob.type, 'application/pdf');
+});
+
+test('nginx.conf uses exact /health with security headers and 404 for unknown paths', () => {
+    const nginx = fs.readFileSync(path.join(__dirname, '..', 'nginx.conf'), 'utf8');
+    assert.match(nginx, /location\s*=\s*\/health\s*\{/);
+    assert.doesNotMatch(nginx, /location\s+\/health\s*\{/);
+    const healthBlock = nginx.match(/location\s*=\s*\/health\s*\{([\s\S]*?)\}/)?.[1] || '';
+    assert.match(healthBlock, /default_type\s+text\/plain;/);
+    assert.match(healthBlock, /add_header\s+Cache-Control\s+"no-store"\s+always;/);
+    assert.match(healthBlock, /add_header\s+X-Content-Type-Options\s+"nosniff"\s+always;/);
+    assert.match(healthBlock, /add_header\s+Content-Security-Policy\s+"[^"]*connect-src 'none'"\s+always;/);
+    assert.match(nginx, /location\s+\/\s*\{\s*try_files\s+\$uri\s+\$uri\/\s+=404;\s*\}/);
+});
