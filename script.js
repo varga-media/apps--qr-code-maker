@@ -755,7 +755,7 @@ function isValidPhoneSyntax(phone) {
 }
 
 function getPhoneInput() {
-    const phone = phoneNumber.value.trim();
+    const phone = typeof phoneNumber.value === 'string' ? phoneNumber.value.trim() : '';
     if (!phone) return { payload: null, hint: 'Gib eine Telefonnummer ein.' };
     if (!isValidPhoneSyntax(phone)) {
         return { payload: null, hint: 'Gib eine gueltige Telefonnummer ein (z. B. +43 660 1234567).' };
