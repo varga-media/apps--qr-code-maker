@@ -1316,8 +1316,10 @@ function buildEps(qr, options) {
 
 function buildPdfBlob(canvas) {
     const maxDim = typeof MAX_IMAGE_DIMENSION === 'number' ? MAX_IMAGE_DIMENSION : 4096;
+    const maxPixels = typeof MAX_IMAGE_PIXELS === 'number' ? MAX_IMAGE_PIXELS : 8_000_000;
     if (!canvas || !Number.isInteger(canvas.width) || !Number.isInteger(canvas.height)
-        || canvas.width < 1 || canvas.height < 1 || canvas.width > maxDim || canvas.height > maxDim) {
+        || canvas.width < 1 || canvas.height < 1 || canvas.width > maxDim || canvas.height > maxDim
+        || canvas.width * canvas.height > maxPixels) {
         throw new Error('Ungueltige Canvas-Dimensionen fuer PDF-Export.');
     }
     const pdfCanvas = document.createElement('canvas');
@@ -1335,8 +1337,14 @@ function buildPdfBlob(canvas) {
     if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/jpeg;base64,')) {
         throw new Error('JPEG-Kodierung fuer PDF-Export nicht verfuegbar.');
     }
-    const jpgBinary = atob(dataUrl.slice('data:image/jpeg;base64,'.length));
-    if (!jpgBinary || jpgBinary.length < 4 || jpgBinary.charCodeAt(0) !== 0xff || jpgBinary.charCodeAt(1) !== 0xd8) {
+    const base64Payload = dataUrl.slice('data:image/jpeg;base64,'.length);
+    if (base64Payload.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64Payload)) {
+        throw new Error('JPEG-Kodierung fuer PDF-Export lieferte ungueltige Daten.');
+    }
+    const jpgBinary = atob(base64Payload);
+    if (!jpgBinary || jpgBinary.length < 4
+        || jpgBinary.charCodeAt(0) !== 0xff || jpgBinary.charCodeAt(1) !== 0xd8
+        || jpgBinary.charCodeAt(jpgBinary.length - 2) !== 0xff || jpgBinary.charCodeAt(jpgBinary.length - 1) !== 0xd9) {
         throw new Error('JPEG-Kodierung fuer PDF-Export lieferte ungueltige Daten.');
     }
     const pageSize = 612;
