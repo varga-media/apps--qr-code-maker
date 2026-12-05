@@ -260,7 +260,7 @@ function normalizePaypalHandle(value) {
     if (typeof value !== 'string') return '';
     const handle = value.trim()
         .replace(/^@/, '')
-        .replace(/^https?:\/\/(?:www\.)?paypal\.me\//i, '')
+        .replace(/^(?:https?:\/\/)?(?:www\.)?paypal\.me\//i, '')
         .split(/[/?#]/, 1)[0];
     return handle.length <= 64 && !handle.includes('..') && /^[a-z0-9][a-z0-9._-]*$/i.test(handle)
         ? handle
