@@ -523,9 +523,19 @@ async function changeLogo(file) {
             const sizeMB = (buffer.byteLength / (1024 * 1024)).toFixed(1);
             throw new Error(`Datei zu gross (${sizeMB}MB). Maximum: 5MB.`);
         }
-        validateImageDimensions(...logoDimensions(buffer, file.type));
+        const [headerWidth, headerHeight] = logoDimensions(buffer, file.type);
+        validateImageDimensions(headerWidth, headerHeight);
         const source = await readLogoFile(file, 'readAsDataURL', signal);
         signal.throwIfAborted();
+        if (typeof source !== 'string' || !source) {
+            throw new Error('Ungueltige oder leere Datei.');
+        }
+        if (source.length > Math.ceil(MAX_FILE_SIZE * 4 / 3) + 64) {
+            throw new Error('Datei zu gross. Maximum: 5MB.');
+        }
+        if (source.includes(':') && !/^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(source)) {
+            throw new Error('Ungueltiges Bildformat. Erlaubt sind PNG, JPG, GIF und WebP.');
+        }
         const image = new Image();
         const abort = () => image.removeAttribute('src');
         signal.addEventListener('abort', abort, { once: true });
@@ -537,6 +547,9 @@ async function changeLogo(file) {
         }
         signal.throwIfAborted();
         validateImageDimensions(image.naturalWidth, image.naturalHeight);
+        if (image.naturalWidth !== headerWidth || image.naturalHeight !== headerHeight) {
+            throw new Error('Dateityp und Bildkopf sind ungueltig oder passen nicht zusammen.');
+        }
         image.svgSrc = canonicalizeLogoSource(image);
         uploadedLogo = image;
         const safeLogoName = typeof file.name === 'string'
