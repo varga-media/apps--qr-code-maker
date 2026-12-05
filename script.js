@@ -691,7 +691,7 @@ function getPlainInput(payload, hint) {
 }
 
 function getWifiInput() {
-    const ssid = wellFormedText(String(wifiSsid.value ?? ''));
+    const ssid = wellFormedText(typeof wifiSsid.value === 'string' ? wifiSsid.value : '');
     if (!ssid) return { payload: null, hint: 'Gib einen Netzwerknamen (SSID) ein.' };
     if (CONTROL_CHAR_RE.test(ssid)) {
         return { payload: null, hint: 'Der Netzwerkname (SSID) darf keine Zeilenumbrueche oder Steuerzeichen enthalten.' };
@@ -701,7 +701,7 @@ function getWifiInput() {
     }
     const escapedSsid = escapeWifiField(ssid);
     const security = WIFI_SECURITY_MODES.has(wifiSecurity.value) ? wifiSecurity.value : 'WPA';
-    const rawPassword = wellFormedText(String(wifiPassword.value ?? ''));
+    const rawPassword = wellFormedText(typeof wifiPassword.value === 'string' ? wifiPassword.value : '');
     if (security !== 'nopass') {
         if (!rawPassword) {
             return { payload: null, hint: 'Gib ein WLAN-Passwort ein oder waehle "Kein Passwort".' };
