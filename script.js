@@ -732,7 +732,7 @@ function getEmailInput() {
     if (CONTROL_CHAR_RE.test(rawSubject)) {
         return { payload: null, hint: 'Der E-Mail-Betreff darf keine Zeilenumbrueche oder Steuerzeichen enthalten.' };
     }
-    const rawBody = String(emailBody.value ?? '');
+    const rawBody = typeof emailBody.value === 'string' ? emailBody.value : '';
     if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(rawBody)) {
         return { payload: null, hint: 'Der E-Mail-Text darf keine Steuerzeichen enthalten.' };
     }
