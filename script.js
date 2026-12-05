@@ -612,6 +612,7 @@ function activateTab(tab) {
     currentTab = targetTab;
     targetPanel.classList.add('active');
     badgeText.value = TYPE_LABELS[currentTab].slice(0, 6).toUpperCase();
+    updateBrandingSummary();
     updateMoreChip();
     closeMoreMenu();
     clearError();
