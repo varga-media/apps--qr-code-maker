@@ -723,12 +723,12 @@ function getWifiInput() {
 }
 
 function getEmailInput() {
-    const to = emailTo.value.trim();
+    const to = typeof emailTo.value === 'string' ? emailTo.value.trim() : '';
     if (!to) return { payload: null, hint: 'Gib eine E-Mail-Adresse ein.' };
     if (to.length > 254 || CONTROL_CHAR_RE.test(to) || !EMAIL_ADDRESS_RE.test(to)) {
         return { payload: null, hint: 'Gib eine gueltige E-Mail-Adresse ohne Steuerzeichen ein.' };
     }
-    const rawSubject = emailSubject.value.trim();
+    const rawSubject = typeof emailSubject.value === 'string' ? emailSubject.value.trim() : '';
     if (CONTROL_CHAR_RE.test(rawSubject)) {
         return { payload: null, hint: 'Der E-Mail-Betreff darf keine Zeilenumbrueche oder Steuerzeichen enthalten.' };
     }
