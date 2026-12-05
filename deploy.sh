@@ -30,8 +30,13 @@ case "${1-prod}" in
     *) usage_error 'Invalid deployment environment.' ;;
 esac
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR"
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+CDPATH= cd -- "$SCRIPT_DIR"
+
+if [[ -L "$SCRIPT_DIR/docker-compose.yml" || ! -f "$SCRIPT_DIR/docker-compose.yml" ]]; then
+    echo "ERROR: Regular non-symlink docker-compose.yml not found in $SCRIPT_DIR" >&2
+    exit 1
+fi
 
 echo "=== QR Code Maker Deploy ==="
 echo "Environment: prod"
@@ -50,10 +55,12 @@ docker compose up -d --build --force-recreate
 echo "Waiting for containers to start..."
 sleep 5
 
-if docker compose ps | grep -q "Up\|running"; then
+ps_output="$(docker compose ps)"
+if printf '%s\n' "$ps_output" | grep -Eq '(^|[[:space:]])(Up|running)([[:space:]]|$)' \
+    && ! printf '%s\n' "$ps_output" | grep -Eiq '(^|[^[:alnum:]_-])(Exited|Restarting|Dead|Paused|unhealthy)([^[:alnum:]_-]|$)'; then
     echo "Containers are running"
 else
-    echo "ERROR: Containers failed to start"
+    echo "ERROR: Containers failed to start" >&2
     docker compose logs --tail=30
     exit 1
 fi
