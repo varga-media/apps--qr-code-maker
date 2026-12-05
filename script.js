@@ -135,6 +135,7 @@ let uploadedLogo = null;
 let logoLoad = null;
 let selectedFormat = 'png';
 let exportPreview = null;
+let sharePending = false;
 let renderTimer = null;
 let undoSnapshot = null;
 let undoTimer = null;
@@ -1191,7 +1192,7 @@ function runScanCheck(byteLength, options, ecc, moduleCount) {
 
 function setExportEnabled(enabled) {
     downloadBtn.disabled = !enabled;
-    shareBtn.disabled = !enabled;
+    shareBtn.disabled = !enabled || sharePending;
 }
 
 function invalidatePreview() {
@@ -1837,6 +1838,8 @@ downloadBtn.addEventListener('click', async () => {
 shareBtn.addEventListener('click', async () => {
     const preview = exportPreview;
     if (shareBtn.disabled || !preview) return;
+    sharePending = true;
+    shareBtn.disabled = true;
     try {
         if (typeof navigator.share === 'function' && typeof navigator.canShare === 'function') {
             const blob = await buildExportBlob(preview, 'png');
@@ -1855,6 +1858,9 @@ shareBtn.addEventListener('click', async () => {
         if (exportPreview === preview) {
             showError('Teilen ist in diesem Browser nicht verfuegbar.');
         }
+    } finally {
+        sharePending = false;
+        shareBtn.disabled = !exportPreview;
     }
 });
 

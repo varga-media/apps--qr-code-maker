@@ -639,6 +639,7 @@ function loadExportActions(overrides = {}) {
         downloadBtn: { disabled: false, addEventListener: (_, listener) => { clicks.download = listener; } },
         shareBtn: { disabled: false, addEventListener: (_, listener) => { clicks.share = listener; } },
         exportPreview: { canvas: {}, qr: {}, options: {}, type: 'WLAN', payload: 'Café 🙂' },
+        sharePending: false,
         selectedFormat: 'png',
         getTimestampSuffix: () => 'timestamp',
         downloadBlob: (blob, filename) => downloads.push({ blob, filename }),
@@ -760,7 +761,42 @@ test('completed clipboard work cannot set feedback on a newer preview', async ()
     assert.match(errors[0], /Teilen ist in diesem Browser nicht verfuegbar/);
 });
 
-function loadAppActions() {
+test('share: repeat clicks start only one encoding and one native dialog', async () => {
+    let openDialog, closeDialog, finishEncoding;
+    const dialogOpened = new Promise(resolve => { openDialog = resolve; });
+    const dialogClosed = new Promise(resolve => { closeDialog = resolve; });
+    const shared = [];
+    const { sandbox, clicks, errors } = loadExportActions({ navigator: {
+        canShare: () => true,
+        share: ({ files }) => {
+            shared.push(files[0]);
+            openDialog();
+            return dialogClosed;
+        },
+    } });
+    const blob = new Blob(['image'], { type: 'image/png' });
+    let encodes = 0;
+    sandbox.exportPreview.canvas.toBlob = callback => {
+        if (++encodes === 1) finishEncoding = callback;
+        else callback(blob);
+    };
+
+    const first = clicks.share();
+    const duringEncoding = clicks.share();
+    finishEncoding(blob);
+    await dialogOpened;
+    const duringDialog = clicks.share();
+    closeDialog();
+    await Promise.all([first, duringEncoding, duringDialog]);
+
+    assert.equal(encodes, 1);
+    assert.equal(shared.length, 1);
+    assert.equal(shared[0].type, 'image/png');
+    assert.equal(sandbox.shareBtn.disabled, false);
+    assert.deepEqual(errors, []);
+});
+
+function loadAppActions(navigator) {
     function element() {
         const listeners = new Map();
         return {
@@ -790,7 +826,7 @@ function loadAppActions() {
     const timers = new Map();
     let timerId = 0;
     const sandbox = vm.createContext({
-        TextEncoder, AbortController, Blob,
+        TextEncoder, AbortController, Blob, navigator,
         document: {
             getElementById: field,
             querySelector: selector => tabs.find(tab => selector === `.tab[data-tab="${tab.dataset.tab}"]`) ?? null,
@@ -829,6 +865,75 @@ function loadAppActions() {
         },
     };
 }
+
+function loadClipboardActions(writeText) {
+    const app = loadAppActions({ clipboard: { writeText } });
+    app.field('qrText').value = 'https://example.test/';
+    app.render();
+    return app;
+}
+
+test('share: a new preview stays disabled for sharing while a clipboard write is pending', async () => {
+    let finishCopy;
+    const clipboardWrite = new Promise(resolve => { finishCopy = resolve; });
+    const copied = [];
+    const app = loadClipboardActions(value => {
+        copied.push(value);
+        return clipboardWrite;
+    });
+    const share = app.field('shareBtn');
+    const first = share.click();
+    app.select('text');
+    app.field('plainText').value = 'Café 🙂';
+    app.render();
+
+    const disabledWhileBusy = share.disabled;
+    assert.equal(app.field('downloadBtn').disabled, false);
+    const duplicate = share.click();
+    finishCopy();
+    await Promise.all([first, duplicate]);
+
+    assert.deepEqual(copied, ['https://example.test/']);
+    assert.equal(disabledWhileBusy, true);
+    assert.equal(share.disabled, false);
+    await share.click();
+    assert.deepEqual(copied, ['https://example.test/', 'Café 🙂']);
+});
+
+test('share: a failed clipboard write releases the current preview for retry', async () => {
+    let failCopy;
+    const clipboardWrite = new Promise((_, reject) => { failCopy = reject; });
+    let attempts = 0;
+    const app = loadClipboardActions(() => { if (++attempts === 1) return clipboardWrite; });
+    const share = app.field('shareBtn');
+    const pending = share.click();
+    const disabledWhileBusy = share.disabled;
+    failCopy(new Error('clipboard unavailable'));
+    await pending;
+
+    assert.equal(disabledWhileBusy, true);
+    assert.match(app.field('errorMessage').textContent, /Teilen ist in diesem Browser nicht verfuegbar/);
+    assert.equal(share.disabled, false);
+    await share.click();
+    assert.equal(attempts, 2);
+    assert.equal(app.field('statusText').textContent, 'Inhalt kopiert');
+});
+
+test('share: completion after reset leaves the empty preview disabled', async () => {
+    let finishCopy;
+    const clipboardWrite = new Promise(resolve => { finishCopy = resolve; });
+    const app = loadClipboardActions(() => clipboardWrite);
+    const share = app.field('shareBtn');
+    const pending = share.click();
+    app.field('resetBtn').click();
+    assert.equal(app.render(), null);
+    finishCopy();
+    await pending;
+
+    assert.equal(share.disabled, true);
+    assert.equal(app.field('downloadBtn').disabled, true);
+    assert.equal(app.field('statusText').textContent, 'Warte auf Inhalt');
+});
 
 test('free text and custom QR exports preserve whitespace while links are still trimmed', () => {
     const app = loadAppActions();
