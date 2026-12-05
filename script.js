@@ -247,7 +247,8 @@ function escapeWifiField(value) {
 }
 
 function escapeVCardField(value) {
-    return wellFormedText(String(value))
+    if (typeof value !== 'string') return '';
+    return wellFormedText(value)
         .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '')
         .trim()
         .replace(/\\/g, '\\\\')
