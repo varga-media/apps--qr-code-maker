@@ -1746,7 +1746,7 @@ function updateTypeSuggestion() {
     let target = match.target;
     if (target === 'email') {
         const rawAddr = value.replace(/^mailto:/i, '');
-        if (/[?%,;#]/.test(value) || CONTROL_CHAR_RE.test(rawAddr) || !EMAIL_ADDRESS_RE.test(rawAddr)) {
+        if (rawAddr.length > 254 || /[?%,;#]/.test(value) || CONTROL_CHAR_RE.test(rawAddr) || !EMAIL_ADDRESS_RE.test(rawAddr)) {
             target = 'more';
         }
     } else if (target === 'phone') {
