@@ -172,6 +172,7 @@ function encodeUriField(value) {
 
 const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 const WIFI_SECURITY_MODES = new Set(['WPA', 'WEP', 'nopass']);
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
 
 function normalizeHexColor(value, fallback = '#000000') {
     if (typeof value !== 'string') return fallback;
@@ -181,8 +182,13 @@ function normalizeHexColor(value, fallback = '#000000') {
     return `#${raw.length === 3 ? raw.split('').map(c => c + c).join('') : raw}`;
 }
 
+function readNumber(value) {
+    if (typeof value === 'string' && value.trim()) return Number(value);
+    return typeof value === 'number' ? value : NaN;
+}
+
 function clampFiniteNumber(value, min, max, fallback) {
-    const num = Number(value);
+    const num = readNumber(value);
     if (!Number.isFinite(num)) return fallback;
     return Math.min(max, Math.max(min, num));
 }
@@ -193,9 +199,10 @@ function escapeWifiField(value) {
 
 function escapeVCardField(value) {
     return wellFormedText(String(value))
-        .replace(/\u0000/g, '')
+        .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '')
+        .trim()
         .replace(/\\/g, '\\\\')
-        .replace(/\r\n|[\r\n]/g, '\\n')
+        .replace(/\r\n|[\r\n\u2028\u2029]/g, '\\n')
         .replace(/;/g, '\\;')
         .replace(/,/g, '\\,');
 }
@@ -493,7 +500,7 @@ function getPlainInput(payload, hint) {
 function getWifiInput() {
     const ssid = wifiSsid.value;
     if (!ssid) return { payload: null, hint: 'Gib einen Netzwerknamen (SSID) ein.' };
-    if (/[\r\n\u0000]/.test(ssid)) {
+    if (CONTROL_CHAR_RE.test(ssid)) {
         return { payload: null, hint: 'Der Netzwerkname (SSID) darf keine Zeilenumbrueche oder Steuerzeichen enthalten.' };
     }
     if (qrTextEncoder.encode(ssid).length > 32) {
@@ -501,7 +508,7 @@ function getWifiInput() {
     }
     const escapedSsid = escapeWifiField(ssid);
     const security = WIFI_SECURITY_MODES.has(wifiSecurity.value) ? wifiSecurity.value : 'WPA';
-    if (security !== 'nopass' && /[\r\n\u0000]/.test(wifiPassword.value)) {
+    if (security !== 'nopass' && CONTROL_CHAR_RE.test(wifiPassword.value)) {
         return { payload: null, hint: 'Das WLAN-Passwort darf keine Zeilenumbrueche oder Steuerzeichen enthalten.' };
     }
     const password = security === 'nopass' ? '' : `P:${escapeWifiField(wifiPassword.value)};`;
@@ -544,25 +551,28 @@ function getSmsInput() {
 }
 
 function getVCardInput() {
-    const first = vcardFirst.value.trim();
-    const last = vcardLast.value.trim();
-    const org = vcardOrg.value.trim();
-    const phone = vcardPhone.value.trim();
-    const email = vcardEmail.value.trim();
+    const first = escapeVCardField(vcardFirst.value);
+    const last = escapeVCardField(vcardLast.value);
+    const org = escapeVCardField(vcardOrg.value);
+    const phone = escapeVCardField(vcardPhone.value);
+    const email = escapeVCardField(vcardEmail.value);
     const url = vcardUrl.value.trim();
     const fullName = [first, last].filter(Boolean).join(' ');
     if (!fullName && !phone && !email) {
         return { payload: null, hint: 'Gib mindestens Name, Telefon oder E-Mail ein.' };
     }
+    if (CONTROL_CHAR_RE.test(url) || /[\\ ]/.test(url)) {
+        return { payload: null, hint: 'Die vCard-URL darf keine Leerzeichen, Steuerzeichen oder Backslashes enthalten.' };
+    }
     const payload = [
         'BEGIN:VCARD',
         'VERSION:3.0',
-        `N:${escapeVCardField(last)};${escapeVCardField(first)};;;`,
-        `FN:${escapeVCardField(fullName || org || email || phone)}`,
-        org ? `ORG:${escapeVCardField(org)}` : '',
-        phone ? `TEL:${escapeVCardField(phone)}` : '',
-        email ? `EMAIL:${escapeVCardField(email)}` : '',
-        url ? `URL:${escapeVCardField(url)}` : '',
+        `N:${last};${first};;;`,
+        `FN:${fullName || org || email || phone}`,
+        org ? `ORG:${org}` : '',
+        phone ? `TEL:${phone}` : '',
+        email ? `EMAIL:${email}` : '',
+        url ? `URL:${wellFormedText(url)}` : '',
         'END:VCARD'
     ].filter(Boolean).join('\r\n');
     return { payload: `${payload}\r\n` };
@@ -984,12 +994,9 @@ function hexToRgb(hex, fallback = '#000000') {
 
 function buildEps(qr, options) {
     const moduleCount = qr.getModuleCount();
-    const rawSize = Number(options.outputSize);
-    const size = Number.isFinite(rawSize) ? Math.round(Math.min(4096, Math.max(64, rawSize))) : 512;
-    const rawQuiet = Number(options.quietZone);
-    const quiet = Number.isFinite(rawQuiet) ? Math.round(Math.min(16, Math.max(0, rawQuiet))) : 4;
-    const rawScale = Number(options.moduleScale);
-    const scale = Number.isFinite(rawScale) ? Math.min(1, Math.max(0.5, rawScale)) : 0.92;
+    const size = Math.round(clampFiniteNumber(options.outputSize, 64, 4096, 512));
+    const quiet = Math.round(clampFiniteNumber(options.quietZone, 0, 16, 4));
+    const scale = clampFiniteNumber(options.moduleScale, 0.5, 1, 0.92);
     const cellSize = size / (moduleCount + quiet * 2);
     const offset = quiet * cellSize;
     const fg = hexToRgb(options.fgColor, '#111827');
@@ -1480,10 +1487,10 @@ function restoreSettings() {
     }
     if (!saved) return;
     suppressPersist = true;
-    const validHex = value => typeof value === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(value.trim());
-    if (validHex(saved.fg)) fgColor.value = saved.fg.trim();
-    if (validHex(saved.bg)) bgColor.value = saved.bg.trim();
-    if (validHex(saved.gradient)) gradientColor.value = saved.gradient.trim();
+    for (const [control, value] of [[fgColor, saved.fg], [bgColor, saved.bg], [gradientColor, saved.gradient]]) {
+        const color = normalizeHexColor(value, '');
+        if (color) control.value = color;
+    }
     for (const [select, setting] of [
         [gradientType, saved.gradientType], [qrStyle, saved.qrStyle],
         [finderStyle, saved.finderStyle], [eccLevel, saved.ecc],
@@ -1492,7 +1499,7 @@ function restoreSettings() {
         const value = typeof setting === 'number' ? String(setting) : setting;
         if (Array.from(select.options).some(option => option.value === value)) select.value = value;
     }
-    const savedScale = Number(saved.moduleScale);
+    const savedScale = readNumber(saved.moduleScale);
     if (Number.isInteger(savedScale) && savedScale >= 65 && savedScale <= 100) moduleScale.value = String(savedScale);
     if (typeof saved.useBadge === 'boolean') useBadge.checked = saved.useBadge;
     if (['solid', 'gradient', 'transparent'].includes(saved.colorMode)) setColorMode(saved.colorMode, { silent: true });

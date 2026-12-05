@@ -511,25 +511,53 @@ test('an invalid saved export format falls back to PNG', () => {
     }
 });
 
-test('invalid saved render selections keep defaults and valid legacy values restore', () => {
+function loadSavedSettings(saved) {
     const select = (value, ...allowed) => ({ value, options: [value, ...allowed].map(value => ({ value })) });
     const sandbox = vm.createContext({
-        SETTINGS_KEY: 'test', suppressPersist: false,
-        fgColor: {}, bgColor: {}, gradientColor: {}, moduleScale: {}, useBadge: {},
+        SETTINGS_KEY: 'test', suppressPersist: false, currentPreset: 'orchid', selectedFormat: 'png',
+        STYLE_PRESETS: { klassik: {}, orchid: {} },
+        setColorMode: mode => { sandbox.colorMode = mode; },
+        fgColor: { value: '#6c5ce7' }, bgColor: { value: '#ffffff' }, gradientColor: { value: '#9a8cff' },
+        moduleScale: { value: '92' }, useBadge: { checked: true },
         gradientType: select('linear', 'radial'), qrStyle: select('rounded', 'square'),
         finderStyle: select('rounded', 'square'), eccLevel: select('auto', 'H'),
         quietZone: select('4', '2', '6'), pixelSize: select('512', '256', '1024', '2048'),
-        localStorage: { getItem: () => JSON.stringify({
-            quietZone: 6, pixelSize: '9999', finderStyle: 'square', qrStyle: ['square'], gradientType: 'unknown',
-        }) },
+        localStorage: { getItem: () => JSON.stringify(saved) },
     });
-    vm.runInContext(section('function restoreSettings(', '// --- Format / Export ---'), sandbox);
+    vm.runInContext(serializers + section('function restoreSettings(', '// --- Format / Export ---'), sandbox);
     sandbox.restoreSettings();
+    return sandbox;
+}
+
+test('invalid saved render selections keep defaults and valid legacy values restore', () => {
+    const sandbox = loadSavedSettings({
+        quietZone: 6, pixelSize: '9999', finderStyle: 'square', qrStyle: ['square'], gradientType: 'unknown',
+    });
     assert.equal(sandbox.pixelSize.value, '512');
     assert.equal(sandbox.quietZone.value, '6');
     assert.equal(sandbox.finderStyle.value, 'square');
     assert.equal(sandbox.qrStyle.value, 'rounded');
     assert.equal(sandbox.gradientType.value, 'linear');
+});
+
+test('saved short hex colors are expanded before assignment to color inputs', () => {
+    const sandbox = loadSavedSettings({ fg: ' #aBc ', bg: '#DDEEFF', gradient: '#e57' });
+    assert.equal(sandbox.fgColor.value, '#aabbcc');
+    assert.equal(sandbox.bgColor.value, '#ddeeff');
+    assert.equal(sandbox.gradientColor.value, '#ee5577');
+});
+
+test('malformed saved module fill cannot interrupt restoration or override the default', () => {
+    for (const moduleScale of [{ toString: null }, [65], '80px']) {
+        const sandbox = loadSavedSettings({ moduleScale, useBadge: false, colorMode: 'solid', format: 'svg' });
+        assert.equal(sandbox.moduleScale.value, '92');
+        assert.equal(sandbox.useBadge.checked, false);
+        assert.equal(sandbox.colorMode, 'solid');
+        assert.equal(sandbox.selectedFormat, 'svg');
+        assert.equal(sandbox.suppressPersist, false);
+    }
+    assert.equal(loadSavedSettings({ moduleScale: 65 }).moduleScale.value, '65');
+    assert.equal(loadSavedSettings({ moduleScale: '100' }).moduleScale.value, '100');
 });
 
 function loadExportActions(overrides = {}) {
@@ -679,7 +707,7 @@ function loadAppActions() {
         if (!fields.has(id)) fields.set(id, element());
         return fields.get(id);
     };
-    const tabs = ['link', 'text', 'wifi', 'email', 'sms', 'more', 'paypal'].map(name => {
+    const tabs = ['link', 'text', 'wifi', 'email', 'sms', 'vcard', 'more', 'paypal'].map(name => {
         const tab = element();
         tab.dataset.tab = name;
         return tab;
@@ -692,7 +720,7 @@ function loadAppActions() {
     const timers = new Map();
     let timerId = 0;
     const sandbox = vm.createContext({
-        TextEncoder, AbortController,
+        TextEncoder, AbortController, Blob,
         document: {
             getElementById: field,
             querySelector: selector => tabs.find(tab => selector === `.tab[data-tab="${tab.dataset.tab}"]`) ?? null,
@@ -943,6 +971,33 @@ test('Wi-Fi rejects line breaks or NUL bytes and falls back to WPA on invalid se
     assert.equal(sandbox.getWifiInput().payload, 'WIFI:T:nopass;S:Buero;H:false;;');
 });
 
+test('Wi-Fi blocks control characters in credentials before export', () => {
+    const app = loadAppActions();
+    const ssid = app.field('wifiSsid');
+    const password = app.field('wifiPassword');
+    ssid.value = 'Café; West';
+    password.value = ' pass:word ';
+    app.select('wifi');
+    assert.equal(app.render().payload, 'WIFI:T:WPA;S:Café\\; West;P: pass\\:word ;H:false;;');
+
+    for (const field of [ssid, password]) {
+        const valid = field.value;
+        for (const control of ['\t', '\x1b', '\x7f', '\u0085', '\u2028', '\u2029']) {
+            field.value = `West${control}East`;
+            app.sandbox.scheduleRender();
+            assert.equal(app.render(), null, `Rejected U+${control.codePointAt(0).toString(16)}`);
+            assert.match(app.field('statusSubtext').textContent, /Steuerzeichen/);
+            assert.equal(app.field('downloadBtn').disabled, true);
+            assert.equal(app.field('shareBtn').disabled, true);
+        }
+        field.value = valid;
+    }
+    password.value = 'ignored\tpassword';
+    app.field('wifiSecurity').value = 'nopass';
+    app.sandbox.scheduleRender();
+    assert.equal(app.render().payload, 'WIFI:T:nopass;S:Café\\; West;H:false;;');
+});
+
 test('phone-only vCard populates a non-empty FN and strips NUL and lone surrogates', () => {
     const field = value => ({ value });
     const sandbox = vm.createContext({
@@ -960,6 +1015,50 @@ test('phone-only vCard populates a non-empty FN and strips NUL and lone surrogat
         'END:VCARD',
         '',
     ].join('\r\n'));
+});
+
+test('vCard selects required fields and FN after sanitizing text', () => {
+    const app = loadAppActions();
+    app.field('vcardFirst').value = '\u0000 \x1b';
+    app.field('vcardOrg').value = '\u0000';
+    app.select('vcard');
+    assert.equal(app.render(), null);
+    assert.equal(app.field('downloadBtn').disabled, true);
+
+    app.field('vcardEmail').value = 'ada@example.com';
+    app.sandbox.scheduleRender();
+    assert.deepEqual(app.render().payload.split('\r\n'), [
+        'BEGIN:VCARD', 'VERSION:3.0', 'N:;;;;', 'FN:ada@example.com',
+        'EMAIL:ada@example.com', 'END:VCARD', '',
+    ]);
+
+    app.field('vcardFirst').value = 'Ad\x00a';
+    app.field('vcardLast').value = 'Löwe, Jr.;';
+    app.field('vcardOrg').value = 'Lab\\East\r\nWest\u2028Nord';
+    app.sandbox.scheduleRender();
+    assert.deepEqual(app.render().payload.split('\r\n').slice(2, 5), [
+        'N:Löwe\\, Jr.\\;;Ada;;;', 'FN:Ada Löwe\\, Jr.\\;', 'ORG:Lab\\\\East\\nWest\\nNord',
+    ]);
+});
+
+test('vCard preserves URI delimiters and rejects raw line breaks in the URL', () => {
+    const app = loadAppActions();
+    app.field('vcardFirst').value = 'Ada';
+    const url = app.field('vcardUrl');
+    url.value = 'https://example.com/a;b,c?tag=x%2Cy&a=b;c#part';
+    app.select('vcard');
+    assert.deepEqual(app.render().payload.split('\r\n'), [
+        'BEGIN:VCARD', 'VERSION:3.0', 'N:;Ada;;;', 'FN:Ada',
+        'URL:https://example.com/a;b,c?tag=x%2Cy&a=b;c#part', 'END:VCARD', '',
+    ]);
+
+    for (const invalid of ['a\r\nNOTE:split', 'a\u2028NOTE:split', 'a\nb', 'a b', 'a\\b']) {
+        url.value = 'https://example.com/' + invalid;
+        app.sandbox.scheduleRender();
+        assert.equal(app.render(), null, JSON.stringify(invalid));
+        assert.match(app.field('statusSubtext').textContent, /vCard-URL/);
+        assert.equal(app.field('downloadBtn').disabled, true);
+    }
 });
 
 test('SVG builder normalizes malformed colors and clamps invalid sizes without emitting NaN', () => {
@@ -996,7 +1095,7 @@ test('SVG builder normalizes malformed colors and clamps invalid sizes without e
 test('EPS builder and hexToRgb fall back safely on invalid colors and out-of-range sizes', () => {
     const sandbox = vm.createContext({});
     vm.runInContext(
-        section('function isFinderZone(', 'function drawModule(') +
+        serializers + section('function isFinderZone(', 'function drawModule(') +
         section('function trimNumber(', 'function svgRect(') +
         section('function hexToRgb(', 'function buildPdfBlob('), sandbox,
     );
@@ -1011,30 +1110,41 @@ test('EPS builder and hexToRgb fall back safely on invalid colors and out-of-ran
     assert.ok(!/NaN|Infinity/.test(eps));
 });
 
+test('SVG and EPS exports use default geometry for blank or non-numeric sizes', async () => {
+    const { sandbox } = loadAppActions();
+    const qr = createMatrix('geometry');
+    const options = { fgColor: '#123456', bgColor: '#ffffff', qrStyle: 'square', finderStyle: 'square' };
+    const defaults = { outputSize: 512, quietZone: 4, moduleScale: 0.92 };
+    const malformed = { outputSize: null, quietZone: '  ', moduleScale: [1] };
+    const exportBlob = (format, sizes) => sandbox.buildExportBlob({ qr, options: { ...options, ...sizes } }, format);
+
+    const svgBlob = exportBlob('svg', malformed);
+    assert.equal(svgBlob.type, 'image/svg+xml;charset=utf-8');
+    const svg = await svgBlob.text();
+    assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="512" height="512" viewBox="0 0 512 512"/);
+    assert.ok(svg.includes('<rect x="70.621" y="70.621" width="123.586" height="123.586" fill="#123456"/>'));
+    assert.ok(svg.endsWith('</svg>'));
+    assert.equal(svg, await exportBlob('svg', defaults).text());
+
+    const eps = await exportBlob('eps', malformed).text();
+    assert.match(eps, /^%%BoundingBox: 0 0 512 512$/m);
+    assert.equal(eps, await exportBlob('eps', defaults).text());
+
+    const compact = await exportBlob('svg', { outputSize: '256', quietZone: 0, moduleScale: 1 }).text();
+    assert.ok(compact.includes('width="256" height="256" viewBox="0 0 256 256"'));
+    assert.ok(compact.includes('<rect x="0" y="0" width="85.333" height="85.333" fill="#123456"/>'));
+});
+
 test('restoreSettings ignores malformed colors, out-of-range moduleScale, and invalid modes or presets', () => {
-    const select = (value, ...allowed) => ({ value, options: [value, ...allowed].map(value => ({ value })) });
-    const modes = [];
-    const sandbox = vm.createContext({
-        SETTINGS_KEY: 'test', suppressPersist: false, currentPreset: 'orchid', selectedFormat: 'png',
-        STYLE_PRESETS: { klassik: {}, orchid: {} },
-        setColorMode: mode => modes.push(mode),
-        fgColor: { value: '#6c5ce7' }, bgColor: { value: '#ffffff' }, gradientColor: { value: '#9a8cff' },
-        moduleScale: { value: '92' }, useBadge: { checked: true },
-        gradientType: select('linear', 'radial'), qrStyle: select('rounded', 'square'),
-        finderStyle: select('rounded', 'square'), eccLevel: select('auto', 'H'),
-        quietZone: select('4', '2', '6'), pixelSize: select('512', '256', '1024', '2048'),
-        localStorage: { getItem: () => JSON.stringify({
-            fg: 'javascript:alert(1)', bg: '#12', gradient: '#fff',
-            moduleScale: '999', colorMode: 'invalid', preset: 'constructor',
-        }) },
+    const sandbox = loadSavedSettings({
+        fg: 'javascript:alert(1)', bg: '#12', gradient: '#ffffff',
+        moduleScale: '999', colorMode: 'invalid', preset: 'constructor',
     });
-    vm.runInContext(section('function restoreSettings(', '// --- Format / Export ---'), sandbox);
-    sandbox.restoreSettings();
     assert.equal(sandbox.fgColor.value, '#6c5ce7');
     assert.equal(sandbox.bgColor.value, '#ffffff');
-    assert.equal(sandbox.gradientColor.value, '#fff');
+    assert.equal(sandbox.gradientColor.value, '#ffffff');
     assert.equal(sandbox.moduleScale.value, '92');
-    assert.deepEqual(modes, []);
+    assert.equal(sandbox.colorMode, undefined);
     assert.equal(sandbox.currentPreset, 'orchid');
 });
 
