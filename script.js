@@ -1057,15 +1057,17 @@ function renderToCanvas(qr, options) {
     if (!Number.isInteger(moduleCount) || moduleCount < 21) {
         throw new RangeError('Ungueltige QR-Matrix.');
     }
+    const opts = options && typeof options === 'object' ? options : {};
     const safeOptions = {
-        ...options,
-        fgColor: normalizeHexColor(options.fgColor, '#111827'),
-        bgColor: normalizeHexColor(options.bgColor, '#ffffff'),
-        gradientColor: normalizeHexColor(options.gradientColor, '#6c5ce7'),
-        outputSize: Math.round(clampFiniteNumber(options.outputSize, 64, 4096, 512)),
-        quietZone: Math.round(clampFiniteNumber(options.quietZone, 0, 16, 4)),
-        moduleScale: clampFiniteNumber(options.moduleScale, 0.5, 1, 0.92),
-        logoSize: clampFiniteNumber(options.logoSize, 0.05, 0.4, 0.2),
+        ...opts,
+        fgColor: normalizeHexColor(opts.fgColor, '#111827'),
+        bgColor: normalizeHexColor(opts.bgColor, '#ffffff'),
+        gradientColor: normalizeHexColor(opts.gradientColor, '#6c5ce7'),
+        outputSize: Math.round(clampFiniteNumber(opts.outputSize, 64, 4096, 512)),
+        quietZone: Math.round(clampFiniteNumber(opts.quietZone, 0, 16, 4)),
+        moduleScale: clampFiniteNumber(opts.moduleScale, 0.5, 1, 0.92),
+        logoSize: clampFiniteNumber(opts.logoSize, 0.05, 0.4, 0.2),
+        badgeText: typeof opts.badgeText === 'string' && opts.badgeText.trim() ? opts.badgeText : 'QR',
     };
     const actualSize = safeOptions.outputSize;
     const cellSize = actualSize / (moduleCount + safeOptions.quietZone * 2);
