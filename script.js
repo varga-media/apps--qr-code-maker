@@ -790,7 +790,7 @@ function getVCardInput() {
         return { payload: null, hint: 'Gib eine gueltige E-Mail-Adresse fuer die vCard ein.' };
     }
     const email = escapeVCardField(rawEmail);
-    const url = vcardUrl.value.trim();
+    const url = typeof vcardUrl.value === 'string' ? vcardUrl.value.trim() : '';
     const fullName = [first, last].filter(Boolean).join(' ');
     if (!fullName && !phone && !email) {
         return { payload: null, hint: 'Gib mindestens Name, Telefon oder E-Mail ein.' };
