@@ -70,7 +70,8 @@ def test_csp_blocks_external_scripts_and_connections(index_html):
     ]
     nginx = (PROJECT_ROOT / "nginx.conf").read_text(encoding="utf-8")
     headers = re.findall(r'add_header Content-Security-Policy "([^"]+)"', nginx)
-    assert len(headers) == 3
+    # Server default, two asset locations and the exact /health location.
+    assert len(headers) == 4
     assert all(header.rstrip(";") == csp.rstrip(";") for header in headers)
 
 

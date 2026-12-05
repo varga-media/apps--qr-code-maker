@@ -1127,14 +1127,18 @@ function buildExportBlob({ canvas, qr, options }, format) {
 }
 
 function downloadBlob(blob, filename) {
-    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.download = filename;
-    link.href = url;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const url = URL.createObjectURL(blob);
+    try {
+        link.download = filename;
+        link.href = url;
+        document.body.appendChild(link);
+        link.click();
+    } finally {
+        // Give the browser time to consume the URL before revoking it.
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        link.remove();
+    }
 }
 
 // --- Scan Check (contrast, decoration coverage, payload length) ---

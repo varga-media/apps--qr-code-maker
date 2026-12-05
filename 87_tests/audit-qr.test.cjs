@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { File } = require('node:buffer');
+const { File, resolveObjectURL } = require('node:buffer');
 const fs = require('node:fs');
 const path = require('node:path');
 const { tmpdir } = require('node:os');
@@ -495,6 +495,76 @@ test('canvas export rejects empty blobs and unexpected media types', async () =>
     for (const invalid of [null, new Blob([], { type: 'image/png' }), new Blob(['image'], { type: 'image/jpeg' })]) {
         await assert.rejects(exportBlob(invalid), /Canvas export failed/);
     }
+});
+
+function loadDownloadBlob(t, click = () => {}) {
+    const anchors = [];
+    const attached = new Set();
+    const timers = [];
+    const document = {
+        createElement() {
+            const link = { click, remove: () => attached.delete(link) };
+            anchors.push(link);
+            return link;
+        },
+        body: { appendChild: link => attached.add(link) },
+    };
+    t.after(() => anchors.forEach(link => URL.revokeObjectURL(link.href)));
+    const sandbox = vm.createContext({
+        document, URL,
+        setTimeout: (callback, delay) => timers.push({ callback, delay }),
+    });
+    vm.runInContext(section('function downloadBlob(', '// --- Scan Check'), sandbox);
+    return { downloadBlob: sandbox.downloadBlob, anchors, attached, document, timers };
+}
+
+test('download passes an attached link with readable blob data and releases it after a delay', async t => {
+    let downloadUrl;
+    const { downloadBlob, attached, timers } = loadDownloadBlob(t, function () {
+        assert.ok(attached.has(this));
+        assert.equal(this.download, 'qrcode.svg');
+        downloadUrl = this.href;
+    });
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+    downloadBlob(new Blob([svg], { type: 'image/svg+xml' }), 'qrcode.svg');
+    assert.equal(attached.size, 0);
+    const blob = resolveObjectURL(downloadUrl);
+    assert.equal(blob.type, 'image/svg+xml');
+    assert.equal(await blob.text(), svg);
+    assert.ok(timers[0].delay > 0);
+    timers[0].callback();
+    assert.equal(resolveObjectURL(downloadUrl), undefined);
+});
+
+for (const step of ['attachment', 'activation']) {
+    test(`download cleans up after failed link ${step}`, t => {
+        const error = new DOMException('Download link failed', 'InvalidStateError');
+        const fail = () => { throw error; };
+        const click = step === 'activation' ? fail : undefined;
+        const { downloadBlob, anchors, attached, document, timers } = loadDownloadBlob(t, click);
+        if (step === 'attachment') document.body.appendChild = fail;
+
+        assert.throws(() => downloadBlob(new Blob(['export']), 'qrcode.svg'), cause => cause === error);
+        assert.equal(attached.size, 0);
+        assert.equal(timers.length, 1);
+        const url = anchors[0].href;
+        assert.ok(resolveObjectURL(url));
+        timers[0].callback();
+        assert.equal(resolveObjectURL(url), undefined);
+    });
+}
+
+test('cleanup of one download leaves the next download URL usable', async t => {
+    const { downloadBlob, anchors, timers } = loadDownloadBlob(t);
+    downloadBlob(new Blob(['first']), 'qrcode.svg');
+    downloadBlob(new Blob(['second']), 'qrcode.svg');
+
+    const [firstUrl, secondUrl] = anchors.map(link => link.href);
+    timers[0].callback();
+    assert.equal(resolveObjectURL(firstUrl), undefined);
+    assert.equal(await resolveObjectURL(secondUrl).text(), 'second');
+    timers[1].callback();
+    assert.equal(resolveObjectURL(secondUrl), undefined);
 });
 
 test('an invalid saved export format falls back to PNG', () => {
