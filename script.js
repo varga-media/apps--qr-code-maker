@@ -274,13 +274,26 @@ function validateImageDimensions(width, height) {
 }
 
 function logoDimensions(buffer, mime) {
-    const bytes = new Uint8Array(buffer);
-    const view = new DataView(buffer);
+    const MAX_LOGO_FRAMES = 256;
+    const HEADER_ERR = 'Dateityp und Bildkopf sind ungueltig oder passen nicht zusammen.';
+    let bytes;
+    let view;
+    if (ArrayBuffer.isView(buffer)) {
+        bytes = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+        view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+    } else if (buffer && Object.prototype.toString.call(buffer) === '[object ArrayBuffer]') {
+        bytes = new Uint8Array(buffer);
+        view = new DataView(buffer);
+    } else {
+        throw new Error(HEADER_ERR);
+    }
     const text = (offset, length) => String.fromCharCode(...bytes.subarray(offset, offset + length));
     if (mime === 'image/png' && bytes.length >= 33 &&
         view.getUint32(0) === 0x89504e47 && view.getUint32(4) === 0x0d0a1a0a &&
         view.getUint32(8) === 13 && text(12, 4) === 'IHDR') {
-        return [view.getUint32(16), view.getUint32(20)];
+        const width = view.getUint32(16), height = view.getUint32(20);
+        validateImageDimensions(width, height);
+        return [width, height];
     }
     if (mime === 'image/gif' && bytes.length >= 13 && ['GIF87a', 'GIF89a'].includes(text(0, 6))) {
         const width = view.getUint16(6, true), height = view.getUint16(8, true);
@@ -297,6 +310,9 @@ function logoDimensions(buffer, mime) {
                 validateImageDimensions(w, h);
                 offset += 10 + tableBytes(bytes[offset + 8]);
                 frames++;
+                if (frames > MAX_LOGO_FRAMES) {
+                    throw new Error(`Logo enthaelt zu viele Animationsframes (maximal ${MAX_LOGO_FRAMES}).`);
+                }
             } else if (block === 0x21) {
                 offset++;
             } else {
@@ -306,16 +322,21 @@ function logoDimensions(buffer, mime) {
             offset++;
         }
     }
-    if (mime === 'image/jpeg' && bytes[0] === 255 && bytes[1] === 216) {
+    if (mime === 'image/jpeg' && bytes.length >= 4 && bytes[0] === 255 && bytes[1] === 216) {
         let offset = 2;
-        while (offset + 3 < bytes.length && bytes[offset++] === 255) {
-            while (bytes[offset] === 255) offset++;
+        while (offset + 1 < bytes.length && bytes[offset++] === 255) {
+            while (offset < bytes.length && bytes[offset] === 255) offset++;
+            if (offset >= bytes.length) break;
             const marker = bytes[offset++];
-            if (marker === 0xda || marker === 0xd9 || offset + 2 > bytes.length) break;
+            if (marker === 0xda || marker === 0xd9) break;
+            if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+            if (offset + 2 > bytes.length) break;
             const size = view.getUint16(offset);
             if (size < 2 || offset + size > bytes.length) break;
             if ([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker) && size >= 8) {
-                return [view.getUint16(offset + 5), view.getUint16(offset + 3)];
+                const width = view.getUint16(offset + 5), height = view.getUint16(offset + 3);
+                validateImageDimensions(width, height);
+                return [width, height];
             }
             offset += size;
         }
@@ -325,17 +346,45 @@ function logoDimensions(buffer, mime) {
         const kind = text(12, 4), size = view.getUint32(16, true);
         const u24 = offset => bytes[offset] + bytes[offset + 1] * 256 + bytes[offset + 2] * 65536;
         if (size + 20 <= bytes.length) {
-            if (kind === 'VP8X' && size === 10) return [u24(24) + 1, u24(27) + 1];
-            if (kind === 'VP8 ' && size >= 10 && text(23, 3) === '\x9d\x01*') {
-                return [view.getUint16(26, true) & 16383, view.getUint16(28, true) & 16383];
+            if (kind === 'VP8X' && size === 10) {
+                const width = u24(24) + 1, height = u24(27) + 1;
+                validateImageDimensions(width, height);
+                let pos = 30, anmfFrames = 0;
+                while (pos < bytes.length) {
+                    if (pos + 8 > bytes.length) throw new Error(HEADER_ERR);
+                    const chunkId = text(pos, 4);
+                    const chunkSize = view.getUint32(pos + 4, true);
+                    const payloadStart = pos + 8;
+                    if (payloadStart + chunkSize > bytes.length) throw new Error(HEADER_ERR);
+                    if (chunkId === 'ANMF') {
+                        if (chunkSize < 16) throw new Error(HEADER_ERR);
+                        anmfFrames++;
+                        if (anmfFrames > MAX_LOGO_FRAMES) {
+                            throw new Error(`Logo enthaelt zu viele Animationsframes (maximal ${MAX_LOGO_FRAMES}).`);
+                        }
+                        const fx = u24(payloadStart) * 2, fy = u24(payloadStart + 3) * 2;
+                        const fw = u24(payloadStart + 6) + 1, fh = u24(payloadStart + 9) + 1;
+                        validateImageDimensions(fw, fh);
+                        if (fx + fw > width || fy + fh > height) throw new Error(HEADER_ERR);
+                    }
+                    pos = payloadStart + chunkSize + (chunkSize & 1);
+                }
+                return [width, height];
+            }
+            if (kind === 'VP8 ' && size >= 10 && (bytes[20] & 1) === 0 && text(23, 3) === '\x9d\x01*') {
+                const width = view.getUint16(26, true) & 16383, height = view.getUint16(28, true) & 16383;
+                validateImageDimensions(width, height);
+                return [width, height];
             }
             if (kind === 'VP8L' && size >= 5 && bytes[20] === 47) {
                 const packed = view.getUint32(21, true);
-                return [(packed & 16383) + 1, ((packed >>> 14) & 16383) + 1];
+                const width = (packed & 16383) + 1, height = ((packed >>> 14) & 16383) + 1;
+                validateImageDimensions(width, height);
+                return [width, height];
             }
         }
     }
-    throw new Error('Dateityp und Bildkopf sind ungueltig oder passen nicht zusammen.');
+    throw new Error(HEADER_ERR);
 }
 
 function stopLogoLoad() {
