@@ -867,6 +867,57 @@ test('Wi-Fi measures the raw SSID in bytes before escaping and disables export b
     assert.equal(app.field('shareBtn').disabled, true);
 });
 
+test('WPA passphrase at 63 UTF-8 bytes can be exported after escaping', () => {
+    const app = loadAppActions();
+    const prefix = 'é'.repeat(30);
+    app.field('wifiSsid').value = 'Guest';
+    app.field('wifiPassword').value = `${prefix};:x`;
+    app.select('wifi');
+
+    assert.equal(app.render().payload, `WIFI:T:WPA;S:Guest;P:${prefix}\\;\\:x;H:false;;`);
+    assert.equal(app.field('downloadBtn').disabled, false);
+});
+
+test('WPA passphrase at 64 UTF-8 bytes blocks export and clears a previous QR', () => {
+    const app = loadAppActions();
+    const password = app.field('wifiPassword');
+    app.field('wifiSsid').value = 'Guest';
+    password.value = 'é'.repeat(31) + 'x';
+    app.select('wifi');
+    assert.ok(app.render());
+
+    password.value += 'x';
+    app.sandbox.scheduleRender();
+    assert.equal(app.render(), null);
+    assert.match(app.field('statusSubtext').textContent, /63 UTF-8-Bytes/);
+    assert.equal(app.field('downloadBtn').disabled, true);
+    assert.equal(app.field('shareBtn').disabled, true);
+});
+
+test('WPA passphrase above the ASCII field limit blocks export', () => {
+    const app = loadAppActions();
+    app.field('wifiSsid').value = 'Guest';
+    app.field('wifiPassword').value = 'x'.repeat(64);
+    app.select('wifi');
+
+    assert.equal(app.render(), null);
+    assert.match(app.field('statusSubtext').textContent, /63 UTF-8-Bytes/);
+    assert.equal(app.field('downloadBtn').disabled, true);
+});
+
+test('switching to open Wi-Fi recovers export with an oversized password still in the field', () => {
+    const app = loadAppActions();
+    app.field('wifiSsid').value = 'Guest';
+    app.field('wifiPassword').value = '界'.repeat(22);
+    app.select('wifi');
+    assert.equal(app.render(), null);
+
+    app.field('wifiSecurity').value = 'nopass';
+    app.sandbox.scheduleRender();
+    assert.equal(app.render().payload, 'WIFI:T:nopass;S:Guest;H:false;;');
+    assert.equal(app.field('downloadBtn').disabled, false);
+});
+
 test('email QR preserves message whitespace and encodes line breaks as CRLF', () => {
     const app = loadAppActions();
     app.field('emailTo').value = 'name@example.com';

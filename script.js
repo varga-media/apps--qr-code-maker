@@ -172,6 +172,7 @@ function encodeUriField(value) {
 
 const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 const WIFI_SECURITY_MODES = new Set(['WPA', 'WEP', 'nopass']);
+const WPA_PASSPHRASE_BYTE_LIMIT = 63;
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
 
 function normalizeHexColor(value, fallback = '#000000') {
@@ -508,10 +509,15 @@ function getWifiInput() {
     }
     const escapedSsid = escapeWifiField(ssid);
     const security = WIFI_SECURITY_MODES.has(wifiSecurity.value) ? wifiSecurity.value : 'WPA';
-    if (security !== 'nopass' && CONTROL_CHAR_RE.test(wifiPassword.value)) {
+    const rawPassword = wifiPassword.value;
+    if (security !== 'nopass' && CONTROL_CHAR_RE.test(rawPassword)) {
         return { payload: null, hint: 'Das WLAN-Passwort darf keine Zeilenumbrueche oder Steuerzeichen enthalten.' };
     }
-    const password = security === 'nopass' ? '' : `P:${escapeWifiField(wifiPassword.value)};`;
+    if (security === 'WPA' && (rawPassword.length > WPA_PASSPHRASE_BYTE_LIMIT ||
+        qrTextEncoder.encode(rawPassword).length > WPA_PASSPHRASE_BYTE_LIMIT)) {
+        return { payload: null, hint: `Das WPA/WPA2-Passwort darf maximal ${WPA_PASSPHRASE_BYTE_LIMIT} UTF-8-Bytes lang sein.` };
+    }
+    const password = security === 'nopass' ? '' : `P:${escapeWifiField(rawPassword)};`;
     const hidden = wifiHidden.checked ? 'true' : 'false';
     return { payload: `WIFI:T:${security};S:${escapedSsid};${password}H:${hidden};;` };
 }
