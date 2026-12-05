@@ -198,9 +198,13 @@ function isValidHttpUrl(value) {
     if (host.startsWith('[')) {
         if (!host.endsWith(']') || !isValidIpv6Literal(host.slice(1, -1))) return false;
     } else {
-        if (host.startsWith('.') || host.endsWith('.') || host.includes('..')) return false;
+        if (host.length > 253 || host.startsWith('.') || host.endsWith('.') || host.includes('..')) return false;
         const labels = host.split('.');
-        if (!labels.every(label => label.length >= 1 && label.length <= 63 && !label.startsWith('-') && !label.endsWith('-'))) {
+        if (!labels.every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))) {
+            return false;
+        }
+        if (labels.every(label => /^\d+$/.test(label))
+            && (labels.length !== 4 || !labels.every(octet => /^(?:0|[1-9]\d{0,2})$/.test(octet) && Number(octet) <= 255))) {
             return false;
         }
     }
