@@ -1,20 +1,40 @@
 #!/bin/bash
 # QR Code Maker Deployment Script
-# Usage: ./deploy.sh [environment]
-# Environments: prod (default), pre
 
 set -euo pipefail
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
-export HOME="/Users/christophvarga"
+usage() {
+    printf '%s\n' \
+        'Usage: ./deploy.sh [prod]' \
+        '       ./deploy.sh -h | --help' \
+        'Deploy the production environment (default: prod).'
+}
+
+usage_error() {
+    printf 'ERROR: %s\n' "$1" >&2
+    usage >&2
+    exit 2
+}
+
+if (( $# > 1 )); then
+    usage_error 'Expected at most one argument.'
+fi
+
+case "${1-prod}" in
+    -h|--help)
+        usage
+        exit 0
+        ;;
+    prod) ;;
+    pre) usage_error 'No pre deployment is configured.' ;;
+    *) usage_error 'Invalid deployment environment.' ;;
+esac
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-ENVIRONMENT="${1:-prod}"
-
 echo "=== QR Code Maker Deploy ==="
-echo "Environment: $ENVIRONMENT"
+echo "Environment: prod"
 
 # Ensure web network exists
 docker network create web 2>/dev/null || true
