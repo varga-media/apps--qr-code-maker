@@ -616,7 +616,13 @@ function initTabs() {
 // Builders return { payload, hint } - hint describes missing input (live mode, no error banner).
 
 function getPlainInput(payload, hint) {
-    return payload ? { payload } : { payload: null, hint };
+    if (typeof payload !== 'string' || !payload) {
+        return { payload: null, hint };
+    }
+    if (payload.includes('\u0000')) {
+        return { payload: null, hint: 'Der Inhalt darf keine Null-Bytes enthalten.' };
+    }
+    return { payload: wellFormedText(payload) };
 }
 
 function getWifiInput() {
@@ -654,15 +660,19 @@ function getWifiInput() {
 function getEmailInput() {
     const to = emailTo.value.trim();
     if (!to) return { payload: null, hint: 'Gib eine E-Mail-Adresse ein.' };
-    if (CONTROL_CHAR_RE.test(to) || !EMAIL_ADDRESS_RE.test(to)) {
+    if (to.length > 254 || CONTROL_CHAR_RE.test(to) || !EMAIL_ADDRESS_RE.test(to)) {
         return { payload: null, hint: 'Gib eine gueltige E-Mail-Adresse ohne Steuerzeichen ein.' };
     }
     const rawSubject = emailSubject.value.trim();
     if (CONTROL_CHAR_RE.test(rawSubject)) {
         return { payload: null, hint: 'Der E-Mail-Betreff darf keine Zeilenumbrueche oder Steuerzeichen enthalten.' };
     }
+    const rawBody = String(emailBody.value ?? '');
+    if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(rawBody)) {
+        return { payload: null, hint: 'Der E-Mail-Text darf keine Steuerzeichen enthalten.' };
+    }
     const subject = encodeUriField(rawSubject);
-    const body = encodeUriField(emailBody.value.replace(/\r\n|[\r\n]/g, '\r\n'));
+    const body = encodeUriField(rawBody.replace(/\r\n|[\r\n]/g, '\r\n'));
     const query = [
         subject ? `subject=${subject}` : '',
         body ? `body=${body}` : ''
@@ -707,7 +717,14 @@ function getVCardInput() {
     const last = escapeVCardField(vcardLast.value);
     const org = escapeVCardField(vcardOrg.value);
     const phone = escapeVCardField(vcardPhone.value);
-    const email = escapeVCardField(vcardEmail.value);
+    const rawEmail = String(vcardEmail.value ?? '').trim();
+    if (phone && (phone.length > 32 || !/^\+?[0-9().\- \ufffd]+$/.test(phone) || !/[0-9]/.test(phone))) {
+        return { payload: null, hint: 'Gib eine gueltige Telefonnummer fuer die vCard ein.' };
+    }
+    if (rawEmail && (rawEmail.length > 254 || CONTROL_CHAR_RE.test(rawEmail) || !EMAIL_ADDRESS_RE.test(rawEmail))) {
+        return { payload: null, hint: 'Gib eine gueltige E-Mail-Adresse fuer die vCard ein.' };
+    }
+    const email = escapeVCardField(rawEmail);
     const url = vcardUrl.value.trim();
     const fullName = [first, last].filter(Boolean).join(' ');
     if (!fullName && !phone && !email) {
