@@ -2143,7 +2143,8 @@ typeSuggestionBtn.addEventListener('click', applyTypeSuggestion);
 
 // Cmd/Ctrl+S laedt den aktuellen QR-Code herunter
 document.addEventListener('keydown', (e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey
+        && typeof e.key === 'string' && e.key.toLowerCase() === 's') {
         e.preventDefault();
         if (!downloadBtn.disabled) downloadBtn.click();
     }
