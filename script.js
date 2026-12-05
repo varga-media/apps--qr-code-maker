@@ -320,6 +320,33 @@ function logoDimensions(buffer, mime) {
         view.getUint32(8) === 13 && text(12, 4) === 'IHDR') {
         const width = view.getUint32(16), height = view.getUint32(20);
         validateImageDimensions(width, height);
+        let pos = 33, fctlFrames = 0;
+        while (pos < bytes.length) {
+            if (pos + 12 > bytes.length) throw new Error(HEADER_ERR);
+            const chunkLen = view.getUint32(pos);
+            const chunkType = text(pos + 4, 4);
+            const payloadStart = pos + 8;
+            if (payloadStart + chunkLen + 4 > bytes.length) throw new Error(HEADER_ERR);
+            if (chunkType === 'acTL') {
+                if (chunkLen !== 8) throw new Error(HEADER_ERR);
+                const numFrames = view.getUint32(payloadStart);
+                if (numFrames < 1) throw new Error(HEADER_ERR);
+                if (numFrames > MAX_LOGO_FRAMES) {
+                    throw new Error(`Logo enthaelt zu viele Animationsframes (maximal ${MAX_LOGO_FRAMES}).`);
+                }
+            } else if (chunkType === 'fcTL') {
+                if (chunkLen !== 26) throw new Error(HEADER_ERR);
+                fctlFrames++;
+                if (fctlFrames > MAX_LOGO_FRAMES) {
+                    throw new Error(`Logo enthaelt zu viele Animationsframes (maximal ${MAX_LOGO_FRAMES}).`);
+                }
+                const fw = view.getUint32(payloadStart + 4), fh = view.getUint32(payloadStart + 8);
+                const fx = view.getUint32(payloadStart + 12), fy = view.getUint32(payloadStart + 16);
+                validateImageDimensions(fw, fh);
+                if (fx + fw > width || fy + fh > height) throw new Error(HEADER_ERR);
+            }
+            pos = payloadStart + chunkLen + 4;
+        }
         return [width, height];
     }
     if (mime === 'image/gif' && bytes.length >= 13 && ['GIF87a', 'GIF89a'].includes(text(0, 6))) {
@@ -350,20 +377,24 @@ function logoDimensions(buffer, mime) {
         }
     }
     if (mime === 'image/jpeg' && bytes.length >= 4 && bytes[0] === 255 && bytes[1] === 216) {
-        let offset = 2;
+        let offset = 2, dims = null;
         while (offset + 1 < bytes.length && bytes[offset++] === 255) {
             while (offset < bytes.length && bytes[offset] === 255) offset++;
             if (offset >= bytes.length) break;
             const marker = bytes[offset++];
-            if (marker === 0xda || marker === 0xd9) break;
+            if (marker === 0xda || marker === 0xd9) {
+                if (dims) return dims;
+                break;
+            }
             if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
             if (offset + 2 > bytes.length) break;
             const size = view.getUint16(offset);
             if (size < 2 || offset + size > bytes.length) break;
-            if ([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker) && size >= 8) {
+            if ([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf, 0xde].includes(marker) && size >= 8) {
+                if (dims) throw new Error(HEADER_ERR);
                 const width = view.getUint16(offset + 5), height = view.getUint16(offset + 3);
                 validateImageDimensions(width, height);
-                return [width, height];
+                dims = [width, height];
             }
             offset += size;
         }
@@ -382,7 +413,8 @@ function logoDimensions(buffer, mime) {
                     const chunkId = text(pos, 4);
                     const chunkSize = view.getUint32(pos + 4, true);
                     const payloadStart = pos + 8;
-                    if (payloadStart + chunkSize > bytes.length) throw new Error(HEADER_ERR);
+                    const nextPos = payloadStart + chunkSize + (chunkSize & 1);
+                    if (nextPos > bytes.length) throw new Error(HEADER_ERR);
                     if (chunkId === 'ANMF') {
                         if (chunkSize < 16) throw new Error(HEADER_ERR);
                         anmfFrames++;
@@ -393,8 +425,22 @@ function logoDimensions(buffer, mime) {
                         const fw = u24(payloadStart + 6) + 1, fh = u24(payloadStart + 9) + 1;
                         validateImageDimensions(fw, fh);
                         if (fx + fw > width || fy + fh > height) throw new Error(HEADER_ERR);
+                    } else if (chunkId === 'VP8 ') {
+                        if (chunkSize < 10 || (bytes[payloadStart] & 1) !== 0 || text(payloadStart + 3, 3) !== '\x9d\x01*') {
+                            throw new Error(HEADER_ERR);
+                        }
+                        const fw = view.getUint16(payloadStart + 6, true) & 16383;
+                        const fh = view.getUint16(payloadStart + 8, true) & 16383;
+                        validateImageDimensions(fw, fh);
+                        if (fw > width || fh > height) throw new Error(HEADER_ERR);
+                    } else if (chunkId === 'VP8L') {
+                        if (chunkSize < 5 || bytes[payloadStart] !== 47) throw new Error(HEADER_ERR);
+                        const packed = view.getUint32(payloadStart + 1, true);
+                        const fw = (packed & 16383) + 1, fh = ((packed >>> 14) & 16383) + 1;
+                        validateImageDimensions(fw, fh);
+                        if (fw > width || fh > height) throw new Error(HEADER_ERR);
                     }
-                    pos = payloadStart + chunkSize + (chunkSize & 1);
+                    pos = nextPos;
                 }
                 return [width, height];
             }
