@@ -163,6 +163,7 @@ function setStatus(state, title, detail) {
 // --- Input Sanitization ---
 
 function wellFormedText(value) {
+    if (typeof value !== 'string') return '';
     // Unicode mode matches lone surrogates while preserving complete code points.
     return value.replace(/[\uD800-\uDFFF]/gu, '\uFFFD');
 }
@@ -177,11 +178,35 @@ const WPA_PASSPHRASE_BYTE_LIMIT = 63;
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
 const EMAIL_ADDRESS_RE = /^[^\s@,;?#<>]+@[^\s@,;?#<>]+\.[^\s@,;?#<>]+$/;
 
+function isValidIpv6Literal(host) {
+    if (!host || host.includes(':::')) return false;
+    const doubleColon = host.split('::');
+    if (doubleColon.length > 2) return false;
+    const parts = doubleColon.flatMap(section => (section ? section.split(':') : []));
+    const hasCompression = doubleColon.length === 2;
+    if (hasCompression ? parts.length > 7 : parts.length !== 8) return false;
+    return parts.every(group => /^[0-9a-f]{1,4}$/i.test(group));
+}
+
 function isValidHttpUrl(value) {
-    const match = /^https?:\/\/(?:\[[0-9a-f:.]+\]|[^\s\\/?#@:[\]]+)(?::(\d{1,5}))?(?:[/?#][^\s\\]*)?$/i.exec(value);
+    if (typeof value !== 'string' || value.length > 2048 || CONTROL_CHAR_RE.test(value)) {
+        return false;
+    }
+    const match = /^https?:\/\/(\[[^\]]+\]|[^\s\\/?#@:[\]]+)(?::(\d{1,5}))?(?:[/?#][^\s\\]*)?$/i.exec(value);
     if (!match) return false;
-    if (match[1] !== undefined) {
-        const port = Number(match[1]);
+    const host = match[1];
+    if (host.startsWith('[')) {
+        if (!host.endsWith(']') || !isValidIpv6Literal(host.slice(1, -1))) return false;
+    } else {
+        if (host.startsWith('.') || host.endsWith('.') || host.includes('..')) return false;
+        const labels = host.split('.');
+        if (!labels.every(label => label.length >= 1 && label.length <= 63 && !label.startsWith('-') && !label.endsWith('-'))) {
+            return false;
+        }
+    }
+    if (match[2] !== undefined) {
+        if (!/^[1-9]\d{0,4}$/.test(match[2])) return false;
+        const port = Number(match[2]);
         if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
     }
     return true;
@@ -213,6 +238,7 @@ function clampFiniteNumber(value, min, max, fallback) {
 }
 
 function escapeWifiField(value) {
+    if (typeof value !== 'string') return '';
     return value.replace(/[\\;,:"]/g, '\\$&');
 }
 
@@ -227,6 +253,7 @@ function escapeVCardField(value) {
 }
 
 function normalizePaypalHandle(value) {
+    if (typeof value !== 'string') return '';
     const handle = value.trim()
         .replace(/^@/, '')
         .replace(/^https?:\/\/(?:www\.)?paypal\.me\//i, '')
@@ -407,6 +434,10 @@ function readLogoFile(file, method, signal) {
 }
 
 function canonicalizeLogoSource(image) {
+    if (!image || typeof image !== 'object') {
+        throw new Error('Logo zu gross oder ungueltig: maximal 4096 Pixel je Kante und 8 Millionen Pixel insgesamt.');
+    }
+    validateImageDimensions(image.naturalWidth, image.naturalHeight);
     if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
         return image.src;
     }
@@ -419,7 +450,7 @@ function canonicalizeLogoSource(image) {
     }
     ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
     const dataUrl = canvas.toDataURL('image/png');
-    if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,')) {
+    if (typeof dataUrl !== 'string' || !/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(dataUrl)) {
         throw new Error('Logo konnte nicht sicher als Rasterbild konvertiert werden.');
     }
     return dataUrl;
@@ -439,6 +470,13 @@ async function changeLogo(file) {
         const validation = validateImageFile(file);
         if (!validation.valid) throw new Error(validation.error);
         const buffer = await readLogoFile(file, 'readAsArrayBuffer', signal);
+        if (!buffer || typeof buffer.byteLength !== 'number' || buffer.byteLength <= 0) {
+            throw new Error('Ungueltige oder leere Datei.');
+        }
+        if (buffer.byteLength > MAX_FILE_SIZE) {
+            const sizeMB = (buffer.byteLength / (1024 * 1024)).toFixed(1);
+            throw new Error(`Datei zu gross (${sizeMB}MB). Maximum: 5MB.`);
+        }
         validateImageDimensions(...logoDimensions(buffer, file.type));
         const source = await readLogoFile(file, 'readAsDataURL', signal);
         signal.throwIfAborted();
@@ -455,7 +493,10 @@ async function changeLogo(file) {
         validateImageDimensions(image.naturalWidth, image.naturalHeight);
         image.svgSrc = canonicalizeLogoSource(image);
         uploadedLogo = image;
-        logoName.textContent = file.name;
+        const safeLogoName = typeof file.name === 'string'
+            ? file.name.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, '').trim().slice(0, 128)
+            : '';
+        logoName.textContent = safeLogoName || 'Logo';
         clearError();
     } catch (error) {
         if (signal.aborted) return;
@@ -1748,6 +1789,7 @@ function getHistory() {
 }
 
 function saveHistory(items) {
+    if (!Array.isArray(items)) return;
     try {
         localStorage.setItem(HISTORY_KEY, JSON.stringify(items.slice(0, 8)));
     } catch {
@@ -1776,6 +1818,11 @@ function renderHistory() {
 }
 
 function recordExport(format, type) {
+    if (!['png', 'svg', 'pdf', 'eps', 'share'].includes(format)
+        || typeof type !== 'string' || !type.trim() || type.length > 64
+        || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(type)) {
+        return;
+    }
     const now = new Date();
     const items = getHistory();
     items.unshift({
