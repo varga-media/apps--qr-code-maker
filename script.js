@@ -815,7 +815,7 @@ function getVCardInput() {
 function getPaypalInput() {
     const handle = normalizePaypalHandle(paypalHandle.value);
     if (!handle) return { payload: null, hint: 'Gib einen gueltigen PayPal.me Namen ein.' };
-    const amount = paypalAmount.value.trim().replace(',', '.');
+    const amount = (typeof paypalAmount.value === 'string' ? paypalAmount.value : '').trim().replace(',', '.');
     if (amount) {
         const numeric = Number(amount);
         if (!/^\d+(?:\.\d{1,2})?$/.test(amount) || !Number.isFinite(numeric) || numeric <= 0 || numeric > 1_000_000) {
