@@ -579,7 +579,7 @@ function getPlainInput(payload, hint) {
 }
 
 function getWifiInput() {
-    const ssid = wifiSsid.value;
+    const ssid = wellFormedText(String(wifiSsid.value ?? ''));
     if (!ssid) return { payload: null, hint: 'Gib einen Netzwerknamen (SSID) ein.' };
     if (CONTROL_CHAR_RE.test(ssid)) {
         return { payload: null, hint: 'Der Netzwerkname (SSID) darf keine Zeilenumbrueche oder Steuerzeichen enthalten.' };
@@ -589,13 +589,21 @@ function getWifiInput() {
     }
     const escapedSsid = escapeWifiField(ssid);
     const security = WIFI_SECURITY_MODES.has(wifiSecurity.value) ? wifiSecurity.value : 'WPA';
-    const rawPassword = wifiPassword.value;
-    if (security !== 'nopass' && CONTROL_CHAR_RE.test(rawPassword)) {
-        return { payload: null, hint: 'Das WLAN-Passwort darf keine Zeilenumbrueche oder Steuerzeichen enthalten.' };
+    const rawPassword = wellFormedText(String(wifiPassword.value ?? ''));
+    if (security !== 'nopass') {
+        if (!rawPassword) {
+            return { payload: null, hint: 'Gib ein WLAN-Passwort ein oder waehle "Kein Passwort".' };
+        }
+        if (CONTROL_CHAR_RE.test(rawPassword)) {
+            return { payload: null, hint: 'Das WLAN-Passwort darf keine Zeilenumbrueche oder Steuerzeichen enthalten.' };
+        }
     }
     if (security === 'WPA' && (rawPassword.length > WPA_PASSPHRASE_BYTE_LIMIT ||
         qrTextEncoder.encode(rawPassword).length > WPA_PASSPHRASE_BYTE_LIMIT)) {
         return { payload: null, hint: `Das WPA/WPA2-Passwort darf maximal ${WPA_PASSPHRASE_BYTE_LIMIT} UTF-8-Bytes lang sein.` };
+    }
+    if (security === 'WEP' && qrTextEncoder.encode(rawPassword).length > 64) {
+        return { payload: null, hint: 'Der WEP-Schluessel darf maximal 64 UTF-8-Bytes lang sein.' };
     }
     const password = security === 'nopass' ? '' : `P:${escapeWifiField(rawPassword)};`;
     const hidden = wifiHidden.checked ? 'true' : 'false';
@@ -622,7 +630,12 @@ function getEmailInput() {
 }
 
 function isValidPhoneSyntax(phone) {
-    return !/[\r\n\u0000]/.test(phone) && /^\+?[0-9().\-\s]+$/.test(phone) && /[0-9]/.test(phone);
+    return typeof phone === 'string'
+        && phone.length > 0
+        && phone.length <= 32
+        && !/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(phone)
+        && /^\+?[0-9().\- ]+$/.test(phone)
+        && /[0-9]/.test(phone);
 }
 
 function getPhoneInput() {
@@ -714,6 +727,9 @@ qrcode.stringToBytes = value => qrTextEncoder.encode(value);
 class QrCapacityError extends RangeError {}
 
 function prepareQrSymbol(text, ecc, withDecoration = false) {
+    if (typeof text !== 'string' || text.length === 0) {
+        throw new RangeError('QR-Inhalt muss ein nicht-leerer Text sein.');
+    }
     const byteLimit = QR_BYTE_LIMITS.get(ecc);
     if (!byteLimit) throw new RangeError('Ungueltige Fehlerkorrekturstufe.');
     const needsUtf8Eci = /[^\x00-\x7f]/.test(text);
@@ -975,7 +991,10 @@ function renderToCanvas(qr, options) {
 // --- Export Builders ---
 
 function trimNumber(value) {
-    return Number(value).toFixed(3).replace(/\.?0+$/, '');
+    const num = Number(value);
+    if (!Number.isFinite(num)) return '0';
+    const trimmed = num.toFixed(3).replace(/\.?0+$/, '');
+    return trimmed === '-0' ? '0' : trimmed;
 }
 
 function svgRect(x, y, width, height, radius, fill) {
@@ -1031,24 +1050,26 @@ function buildSvg(qr, options) {
     if (!Number.isInteger(moduleCount) || moduleCount < 21) {
         throw new RangeError('Ungueltige QR-Matrix.');
     }
-    const size = Math.round(clampFiniteNumber(options.outputSize, 64, 4096, 512));
-    const quiet = Math.round(clampFiniteNumber(options.quietZone, 0, 16, 4));
+    const opts = options && typeof options === 'object' ? options : {};
+    const size = Math.round(clampFiniteNumber(opts.outputSize, 64, 4096, 512));
+    const quiet = Math.round(clampFiniteNumber(opts.quietZone, 0, 16, 4));
     const safeOptions = {
-        ...options,
+        ...opts,
         outputSize: size,
         quietZone: quiet,
-        moduleScale: clampFiniteNumber(options.moduleScale, 0.5, 1, 0.92),
-        logoSize: clampFiniteNumber(options.logoSize, 0.05, 0.4, 0.2),
+        moduleScale: clampFiniteNumber(opts.moduleScale, 0.5, 1, 0.92),
+        logoSize: clampFiniteNumber(opts.logoSize, 0.05, 0.4, 0.2),
+        badgeText: typeof opts.badgeText === 'string' && opts.badgeText.trim() ? opts.badgeText : 'QR',
     };
     const cellSize = size / (moduleCount + quiet * 2);
     const offset = quiet * cellSize;
-    const fg = normalizeHexColor(options.fgColor, '#111827');
-    const light = options.transparentBackground ? '#ffffff' : normalizeHexColor(options.bgColor, '#ffffff');
-    const gradient = options.useGradient ? normalizeHexColor(options.gradientColor, fg) : '';
-    const fill = options.useGradient ? 'url(#qrGradient)' : fg;
+    const fg = normalizeHexColor(opts.fgColor, '#111827');
+    const light = opts.transparentBackground ? '#ffffff' : normalizeHexColor(opts.bgColor, '#ffffff');
+    const gradient = opts.useGradient ? normalizeHexColor(opts.gradientColor, fg) : '';
+    const fill = opts.useGradient ? 'url(#qrGradient)' : fg;
     // The first radial stop preserves the canvas gradient's 10% inner radius.
-    const defs = options.useGradient
-        ? options.gradientType === 'radial'
+    const defs = opts.useGradient
+        ? opts.gradientType === 'radial'
             ? `<defs><radialGradient id="qrGradient" gradientUnits="userSpaceOnUse" cx="${trimNumber(size * 0.5)}" cy="${trimNumber(size * 0.5)}" r="${trimNumber(size * 0.65)}"><stop offset="${0.1 / 0.65}" stop-color="${gradient}"/><stop offset="100%" stop-color="${fg}"/></radialGradient></defs>`
             : `<defs><linearGradient id="qrGradient" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="${trimNumber(size)}" y2="${trimNumber(size)}"><stop offset="0%" stop-color="${gradient}"/><stop offset="100%" stop-color="${fg}"/></linearGradient></defs>`
         : '';
@@ -1058,7 +1079,7 @@ function buildSvg(qr, options) {
         defs
     ];
 
-    if (!options.transparentBackground) {
+    if (!opts.transparentBackground) {
         parts.push(svgRect(0, 0, size, size, 0, light));
     }
 
@@ -1084,14 +1105,14 @@ function buildSvg(qr, options) {
     if (decoration) {
         const { x, y, w, h, radius, matte } = decoration;
         parts.push(svgRect(matte.x, matte.y, matte.w, matte.h, radius, light));
-        if (hasValidLogoDimensions(options.logo)) {
-            const logoHref = options.logo.svgSrc || options.logo.src;
+        if (hasValidLogoDimensions(opts.logo)) {
+            const logoHref = opts.logo.svgSrc || opts.logo.src;
             if (typeof logoHref === 'string' && /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(logoHref)) {
                 parts.push(`<image href="${escapeXml(logoHref)}" x="${trimNumber(x)}" y="${trimNumber(y)}" width="${trimNumber(w)}" height="${trimNumber(h)}" preserveAspectRatio="xMidYMid meet"/>`);
             }
         } else {
             parts.push(svgRect(x, y, w, h, radius, fill));
-            parts.push(`<text x="${trimNumber(size / 2)}" y="${trimNumber(size / 2)}" text-anchor="middle" dominant-baseline="middle" fill="#ffffff" font-family="Outfit, Arial, sans-serif" font-size="${Math.max(14, Math.floor(w * 0.28))}" font-weight="700">${escapeXml(options.badgeText)}</text>`);
+            parts.push(`<text x="${trimNumber(size / 2)}" y="${trimNumber(size / 2)}" text-anchor="middle" dominant-baseline="middle" fill="#ffffff" font-family="Outfit, Arial, sans-serif" font-size="${Math.max(14, Math.floor(w * 0.28))}" font-weight="700">${escapeXml(safeOptions.badgeText)}</text>`);
         }
     }
 
@@ -1118,13 +1139,14 @@ function buildEps(qr, options) {
     if (!Number.isInteger(moduleCount) || moduleCount < 21) {
         throw new RangeError('Ungueltige QR-Matrix.');
     }
-    const size = Math.round(clampFiniteNumber(options.outputSize, 64, 4096, 512));
-    const quiet = Math.round(clampFiniteNumber(options.quietZone, 0, 16, 4));
-    const scale = clampFiniteNumber(options.moduleScale, 0.5, 1, 0.92);
+    const opts = options && typeof options === 'object' ? options : {};
+    const size = Math.round(clampFiniteNumber(opts.outputSize, 64, 4096, 512));
+    const quiet = Math.round(clampFiniteNumber(opts.quietZone, 0, 16, 4));
+    const scale = clampFiniteNumber(opts.moduleScale, 0.5, 1, 0.92);
     const cellSize = size / (moduleCount + quiet * 2);
     const offset = quiet * cellSize;
-    const fg = hexToRgb(options.fgColor, '#111827');
-    const bg = hexToRgb(options.bgColor, '#ffffff');
+    const fg = hexToRgb(opts.fgColor, '#111827');
+    const bg = hexToRgb(opts.bgColor, '#ffffff');
     const drawSize = cellSize * scale;
     const commands = [
         '%!PS-Adobe-3.0 EPSF-3.0',
@@ -1133,7 +1155,7 @@ function buildEps(qr, options) {
         '%%EndComments'
     ];
 
-    if (!options.transparentBackground) {
+    if (!opts.transparentBackground) {
         commands.push(`${bg.r.toFixed(4)} ${bg.g.toFixed(4)} ${bg.b.toFixed(4)} setrgbcolor`);
         commands.push(`0 0 ${size} ${size} rectfill`);
     }
@@ -1146,7 +1168,7 @@ function buildEps(qr, options) {
             const x = offset + col * cellSize + (cellSize - drawSize) / 2;
             const y = size - (offset + row * cellSize + (cellSize + drawSize) / 2);
 
-            if (options.qrStyle === 'dots') {
+            if (opts.qrStyle === 'dots') {
                 commands.push(`newpath ${trimNumber(x + drawSize / 2)} ${trimNumber(y + drawSize / 2)} ${trimNumber(drawSize / 2)} 0 360 arc fill`);
             } else {
                 commands.push(`${trimNumber(x)} ${trimNumber(y)} ${trimNumber(drawSize)} ${trimNumber(drawSize)} rectfill`);
@@ -1240,7 +1262,11 @@ function canvasToBlob(canvas, type) {
     });
 }
 
-function buildExportBlob({ canvas, qr, options }, format) {
+function buildExportBlob(preview, format) {
+    if (!preview || typeof preview !== 'object') {
+        throw new Error('Ungueltige Export-Vorschau.');
+    }
+    const { canvas, qr, options } = preview;
     switch (format) {
         case 'svg':
             return new Blob([buildSvg(qr, options)], { type: 'image/svg+xml;charset=utf-8' });
@@ -1256,6 +1282,13 @@ function buildExportBlob({ canvas, qr, options }, format) {
 }
 
 function downloadBlob(blob, filename) {
+    if (!blob || typeof blob !== 'object' || typeof blob.size !== 'number' || !Number.isFinite(blob.size) || blob.size <= 0) {
+        throw new Error('Ungueltige Exportdaten fuer Download.');
+    }
+    if (typeof filename !== 'string' || !filename.trim() || filename.length > 128
+        || /[\x00-\x1f\x7f-\x9f\u2028\u2029/\\]/.test(filename) || filename.includes('..')) {
+        throw new Error('Ungueltiger Dateiname fuer Download.');
+    }
     const link = document.createElement('a');
     const url = URL.createObjectURL(blob);
     try {
@@ -1778,6 +1811,12 @@ function captureSnapshot() {
 }
 
 function restoreSnapshot(snap) {
+    if (!snap || typeof snap !== 'object'
+        || typeof snap.tab !== 'string' || !Object.prototype.hasOwnProperty.call(TYPE_LABELS, snap.tab)
+        || !Array.isArray(snap.fields) || !Array.isArray(snap.values)
+        || !Array.isArray(snap.checks) || snap.checks.length < 3) {
+        return;
+    }
     stopLogoLoad();
     logoInput.value = '';
     activateTab(document.querySelector(`.tab[data-tab="${snap.tab}"]`));
