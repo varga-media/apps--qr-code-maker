@@ -764,12 +764,12 @@ function getPhoneInput() {
 }
 
 function getSmsInput() {
-    const phone = smsPhone.value.trim();
+    const phone = typeof smsPhone.value === 'string' ? smsPhone.value.trim() : '';
     if (!phone) return { payload: null, hint: 'Gib eine Telefonnummer fuer SMS ein.' };
     if (!isValidPhoneSyntax(phone)) {
         return { payload: null, hint: 'Gib eine gueltige Telefonnummer fuer SMS ein (z. B. +43 660 1234567).' };
     }
-    const rawMessage = String(smsMessage.value);
+    const rawMessage = typeof smsMessage.value === 'string' ? smsMessage.value : '';
     if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(rawMessage)) {
         return { payload: null, hint: 'Die SMS-Nachricht darf keine Steuerzeichen enthalten.' };
     }
