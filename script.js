@@ -1706,7 +1706,7 @@ function updateLogoState() {
 function updateBrandingSummary() {
     const parts = [];
     if (logoEnabled.checked && uploadedLogo) parts.push('Logo aktiv');
-    else if (useBadge.checked) parts.push(`Badge "${badgeText.value.trim().toUpperCase() || 'QR'}"`);
+    else if (useBadge.checked) parts.push(`Badge "${(typeof badgeText.value === 'string' ? badgeText.value : '').trim().toUpperCase() || 'QR'}"`);
     brandingSummary.textContent = parts.length ? parts.join(' / ') : 'Aus';
 }
 
