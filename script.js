@@ -175,6 +175,23 @@ const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 const WIFI_SECURITY_MODES = new Set(['WPA', 'WEP', 'nopass']);
 const WPA_PASSPHRASE_BYTE_LIMIT = 63;
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
+const EMAIL_ADDRESS_RE = /^[^\s@,;?#<>]+@[^\s@,;?#<>]+\.[^\s@,;?#<>]+$/;
+
+function isValidHttpUrl(value) {
+    const match = /^https?:\/\/(?:\[[0-9a-f:.]+\]|[^\s\\/?#@:[\]]+)(?::(\d{1,5}))?(?:[/?#][^\s\\]*)?$/i.exec(value);
+    if (!match) return false;
+    if (match[1] !== undefined) {
+        const port = Number(match[1]);
+        if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+    }
+    return true;
+}
+
+function hasValidLogoDimensions(logo) {
+    return Boolean(logo)
+        && Number.isFinite(logo.naturalWidth) && logo.naturalWidth > 0
+        && Number.isFinite(logo.naturalHeight) && logo.naturalHeight > 0;
+}
 
 function normalizeHexColor(value, fallback = '#000000') {
     if (typeof value !== 'string') return fallback;
@@ -526,7 +543,14 @@ function getWifiInput() {
 function getEmailInput() {
     const to = emailTo.value.trim();
     if (!to) return { payload: null, hint: 'Gib eine E-Mail-Adresse ein.' };
-    const subject = encodeUriField(emailSubject.value.trim());
+    if (CONTROL_CHAR_RE.test(to) || !EMAIL_ADDRESS_RE.test(to)) {
+        return { payload: null, hint: 'Gib eine gueltige E-Mail-Adresse ohne Steuerzeichen ein.' };
+    }
+    const rawSubject = emailSubject.value.trim();
+    if (CONTROL_CHAR_RE.test(rawSubject)) {
+        return { payload: null, hint: 'Der E-Mail-Betreff darf keine Zeilenumbrueche oder Steuerzeichen enthalten.' };
+    }
+    const subject = encodeUriField(rawSubject);
     const body = encodeUriField(emailBody.value.replace(/\r\n|[\r\n]/g, '\r\n'));
     const query = [
         subject ? `subject=${subject}` : '',
@@ -568,8 +592,8 @@ function getVCardInput() {
     if (!fullName && !phone && !email) {
         return { payload: null, hint: 'Gib mindestens Name, Telefon oder E-Mail ein.' };
     }
-    if (CONTROL_CHAR_RE.test(url) || /[\\ ]/.test(url)) {
-        return { payload: null, hint: 'Die vCard-URL darf keine Leerzeichen, Steuerzeichen oder Backslashes enthalten.' };
+    if (url && (CONTROL_CHAR_RE.test(url) || /[\\ ]/.test(url) || !isValidHttpUrl(url))) {
+        return { payload: null, hint: 'Die vCard-URL muss eine gueltige http(s)-Adresse ohne Leerzeichen, Steuerzeichen oder Backslashes sein.' };
     }
     const payload = [
         'BEGIN:VCARD',
@@ -717,11 +741,12 @@ function paintLightArea(ctx, x, y, width, height, radius, options) {
 }
 
 function getCenterDecoration(size, { logo, useBadge, logoSize }) {
-    if (!logo && !useBadge) return null;
+    const validLogo = hasValidLogoDimensions(logo) ? logo : null;
+    if (!validLogo && !useBadge) return null;
     const target = size * logoSize;
-    const scale = logo ? target / Math.max(logo.naturalWidth, logo.naturalHeight) : 1;
-    const w = logo ? logo.naturalWidth * scale : target;
-    const h = logo ? logo.naturalHeight * scale : target;
+    const scale = validLogo ? target / Math.max(validLogo.naturalWidth, validLogo.naturalHeight) : 1;
+    const w = validLogo ? validLogo.naturalWidth * scale : target;
+    const h = validLogo ? validLogo.naturalHeight * scale : target;
     const x = (size - w) / 2;
     const y = (size - h) / 2;
     const padding = Math.max(8, size * 0.018);
@@ -803,7 +828,7 @@ function drawCenterDecoration(ctx, size, options, decoration) {
     if (!decoration) return;
     const { x, y, w, h, radius, matte } = decoration;
     paintLightArea(ctx, matte.x, matte.y, matte.w, matte.h, radius, options);
-    if (options.logo) {
+    if (hasValidLogoDimensions(options.logo)) {
         ctx.drawImage(options.logo, x, y, w, h);
         return;
     }
@@ -970,7 +995,7 @@ function buildSvg(qr, options) {
     if (decoration) {
         const { x, y, w, h, radius, matte } = decoration;
         parts.push(svgRect(matte.x, matte.y, matte.w, matte.h, radius, light));
-        if (options.logo) {
+        if (hasValidLogoDimensions(options.logo)) {
             const logoHref = options.logo.svgSrc || options.logo.src;
             if (typeof logoHref === 'string' && /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(logoHref)) {
                 parts.push(`<image href="${escapeXml(logoHref)}" x="${trimNumber(x)}" y="${trimNumber(y)}" width="${trimNumber(w)}" height="${trimNumber(h)}" preserveAspectRatio="xMidYMid meet"/>`);
@@ -1055,6 +1080,11 @@ function buildEps(qr, options) {
 }
 
 function buildPdfBlob(canvas) {
+    const maxDim = typeof MAX_IMAGE_DIMENSION === 'number' ? MAX_IMAGE_DIMENSION : 4096;
+    if (!canvas || !Number.isInteger(canvas.width) || !Number.isInteger(canvas.height)
+        || canvas.width < 1 || canvas.height < 1 || canvas.width > maxDim || canvas.height > maxDim) {
+        throw new Error('Ungueltige Canvas-Dimensionen fuer PDF-Export.');
+    }
     const pdfCanvas = document.createElement('canvas');
     pdfCanvas.width = canvas.width;
     pdfCanvas.height = canvas.height;
@@ -1071,8 +1101,8 @@ function buildPdfBlob(canvas) {
         throw new Error('JPEG-Kodierung fuer PDF-Export nicht verfuegbar.');
     }
     const jpgBinary = atob(dataUrl.slice('data:image/jpeg;base64,'.length));
-    if (!jpgBinary) {
-        throw new Error('JPEG-Kodierung fuer PDF-Export lieferte leere Daten.');
+    if (!jpgBinary || jpgBinary.length < 4 || jpgBinary.charCodeAt(0) !== 0xff || jpgBinary.charCodeAt(1) !== 0xd8) {
+        throw new Error('JPEG-Kodierung fuer PDF-Export lieferte ungueltige Daten.');
     }
     const pageSize = 612;
     const imageSize = 480;
@@ -1496,7 +1526,7 @@ function restoreSettings() {
     } catch (err) {
         return;
     }
-    if (!saved) return;
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
     suppressPersist = true;
     for (const [control, value] of [[fgColor, saved.fg], [bgColor, saved.bg], [gradientColor, saved.gradient]]) {
         const color = normalizeHexColor(value, '');
@@ -1518,7 +1548,9 @@ function restoreSettings() {
         || (typeof STYLE_PRESETS === 'object' && Object.prototype.hasOwnProperty.call(STYLE_PRESETS, saved.preset)))) {
         currentPreset = saved.preset;
     }
-    if (saved.format) selectedFormat = saved.format;
+    if (typeof saved.format === 'string' && ['png', 'svg', 'pdf', 'eps'].includes(saved.format)) {
+        selectedFormat = saved.format;
+    }
     suppressPersist = false;
 }
 
