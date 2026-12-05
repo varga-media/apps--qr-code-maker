@@ -170,12 +170,30 @@ function encodeUriField(value) {
     return encodeURIComponent(wellFormedText(value));
 }
 
+const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
+const WIFI_SECURITY_MODES = new Set(['WPA', 'WEP', 'nopass']);
+
+function normalizeHexColor(value, fallback = '#000000') {
+    if (typeof value !== 'string') return fallback;
+    const trimmed = value.trim();
+    if (!HEX_COLOR_RE.test(trimmed)) return fallback;
+    const raw = trimmed.slice(1).toLowerCase();
+    return `#${raw.length === 3 ? raw.split('').map(c => c + c).join('') : raw}`;
+}
+
+function clampFiniteNumber(value, min, max, fallback) {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return fallback;
+    return Math.min(max, Math.max(min, num));
+}
+
 function escapeWifiField(value) {
     return value.replace(/[\\;,:"]/g, '\\$&');
 }
 
 function escapeVCardField(value) {
-    return value
+    return wellFormedText(String(value))
+        .replace(/\u0000/g, '')
         .replace(/\\/g, '\\\\')
         .replace(/\r\n|[\r\n]/g, '\\n')
         .replace(/;/g, '\\;')
@@ -455,11 +473,17 @@ function getPlainInput(payload, hint) {
 function getWifiInput() {
     const ssid = wifiSsid.value;
     if (!ssid) return { payload: null, hint: 'Gib einen Netzwerknamen (SSID) ein.' };
+    if (/[\r\n\u0000]/.test(ssid)) {
+        return { payload: null, hint: 'Der Netzwerkname (SSID) darf keine Zeilenumbrueche oder Steuerzeichen enthalten.' };
+    }
     if (qrTextEncoder.encode(ssid).length > 32) {
         return { payload: null, hint: 'Der Netzwerkname (SSID) darf maximal 32 UTF-8-Bytes lang sein.' };
     }
     const escapedSsid = escapeWifiField(ssid);
-    const security = wifiSecurity.value;
+    const security = WIFI_SECURITY_MODES.has(wifiSecurity.value) ? wifiSecurity.value : 'WPA';
+    if (security !== 'nopass' && /[\r\n\u0000]/.test(wifiPassword.value)) {
+        return { payload: null, hint: 'Das WLAN-Passwort darf keine Zeilenumbrueche oder Steuerzeichen enthalten.' };
+    }
     const password = security === 'nopass' ? '' : `P:${escapeWifiField(wifiPassword.value)};`;
     const hidden = wifiHidden.checked ? 'true' : 'false';
     return { payload: `WIFI:T:${security};S:${escapedSsid};${password}H:${hidden};;` };
@@ -504,7 +528,7 @@ function getVCardInput() {
         'BEGIN:VCARD',
         'VERSION:3.0',
         `N:${escapeVCardField(last)};${escapeVCardField(first)};;;`,
-        `FN:${escapeVCardField(fullName || org || email)}`,
+        `FN:${escapeVCardField(fullName || org || email || phone)}`,
         org ? `ORG:${escapeVCardField(org)}` : '',
         phone ? `TEL:${escapeVCardField(phone)}` : '',
         email ? `EMAIL:${escapeVCardField(email)}` : '',
@@ -578,19 +602,19 @@ function effectiveEcc() {
 
 function getRenderOptions() {
     return {
-        fgColor: fgColor.value,
-        bgColor: bgColor.value,
+        fgColor: normalizeHexColor(fgColor.value, '#111827'),
+        bgColor: normalizeHexColor(bgColor.value, '#ffffff'),
         useGradient: colorMode === 'gradient',
-        gradientColor: gradientColor.value,
+        gradientColor: normalizeHexColor(gradientColor.value, '#6c5ce7'),
         gradientType: gradientType.value,
         transparentBackground: colorMode === 'transparent',
         qrStyle: qrStyle.value,
         finderStyle: finderStyle.value,
-        outputSize: parseInt(pixelSize.value, 10),
-        quietZone: parseInt(quietZone.value, 10),
-        moduleScale: parseInt(moduleScale.value, 10) / 100,
+        outputSize: Math.round(clampFiniteNumber(parseInt(pixelSize.value, 10), 64, 4096, 512)),
+        quietZone: Math.round(clampFiniteNumber(parseInt(quietZone.value, 10), 0, 16, 4)),
+        moduleScale: clampFiniteNumber(parseInt(moduleScale.value, 10) / 100, 0.5, 1, 0.92),
         logo: logoEnabled.checked ? uploadedLogo : null,
-        logoSize: parseInt(logoSize.value, 10) / 100,
+        logoSize: clampFiniteNumber(parseInt(logoSize.value, 10) / 100, 0.05, 0.4, 0.2),
         useBadge: useBadge.checked,
         badgeText: wellFormedText(badgeText.value.trim().slice(0, 6)) || 'QR'
     };
@@ -797,7 +821,7 @@ function trimNumber(value) {
 }
 
 function svgRect(x, y, width, height, radius, fill) {
-    const r = Math.min(radius, width / 2, height / 2);
+    const r = Math.max(0, Math.min(radius, width / 2, height / 2));
     const rx = r ? ` rx="${trimNumber(r)}" ry="${trimNumber(r)}"` : '';
     return `<rect x="${trimNumber(x)}" y="${trimNumber(y)}" width="${trimNumber(width)}" height="${trimNumber(height)}"${rx} fill="${fill}"/>`;
 }
@@ -846,18 +870,26 @@ function svgFinder(x, y, size, options, fill, light) {
 
 function buildSvg(qr, options) {
     const moduleCount = qr.getModuleCount();
-    const size = options.outputSize;
-    const cellSize = size / (moduleCount + options.quietZone * 2);
-    const offset = options.quietZone * cellSize;
-    const fg = escapeXml(options.fgColor);
-    const light = options.transparentBackground ? '#ffffff' : escapeXml(options.bgColor);
-    const gradient = options.useGradient ? escapeXml(options.gradientColor) : '';
+    const size = Math.round(clampFiniteNumber(options.outputSize, 64, 4096, 512));
+    const quiet = Math.round(clampFiniteNumber(options.quietZone, 0, 16, 4));
+    const safeOptions = {
+        ...options,
+        outputSize: size,
+        quietZone: quiet,
+        moduleScale: clampFiniteNumber(options.moduleScale, 0.5, 1, 0.92),
+        logoSize: clampFiniteNumber(options.logoSize, 0.05, 0.4, 0.2),
+    };
+    const cellSize = size / (moduleCount + quiet * 2);
+    const offset = quiet * cellSize;
+    const fg = normalizeHexColor(options.fgColor, '#111827');
+    const light = options.transparentBackground ? '#ffffff' : normalizeHexColor(options.bgColor, '#ffffff');
+    const gradient = options.useGradient ? normalizeHexColor(options.gradientColor, fg) : '';
     const fill = options.useGradient ? 'url(#qrGradient)' : fg;
     // The first radial stop preserves the canvas gradient's 10% inner radius.
     const defs = options.useGradient
         ? options.gradientType === 'radial'
-            ? `<defs><radialGradient id="qrGradient" gradientUnits="userSpaceOnUse" cx="${size * 0.5}" cy="${size * 0.5}" r="${size * 0.65}"><stop offset="${0.1 / 0.65}" stop-color="${gradient}"/><stop offset="100%" stop-color="${fg}"/></radialGradient></defs>`
-            : `<defs><linearGradient id="qrGradient" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="${size}" y2="${size}"><stop offset="0%" stop-color="${gradient}"/><stop offset="100%" stop-color="${fg}"/></linearGradient></defs>`
+            ? `<defs><radialGradient id="qrGradient" gradientUnits="userSpaceOnUse" cx="${trimNumber(size * 0.5)}" cy="${trimNumber(size * 0.5)}" r="${trimNumber(size * 0.65)}"><stop offset="${0.1 / 0.65}" stop-color="${gradient}"/><stop offset="100%" stop-color="${fg}"/></radialGradient></defs>`
+            : `<defs><linearGradient id="qrGradient" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="${trimNumber(size)}" y2="${trimNumber(size)}"><stop offset="0%" stop-color="${gradient}"/><stop offset="100%" stop-color="${fg}"/></linearGradient></defs>`
         : '';
 
     const parts = [
@@ -869,7 +901,7 @@ function buildSvg(qr, options) {
         parts.push(svgRect(0, 0, size, size, 0, light));
     }
 
-    const decoration = getCenterDecoration(size, options);
+    const decoration = getCenterDecoration(size, safeOptions);
     const clearRect = decoration?.matte;
 
     for (let row = 0; row < moduleCount; row++) {
@@ -878,15 +910,15 @@ function buildSvg(qr, options) {
             const px = offset + col * cellSize;
             const py = offset + row * cellSize;
             if (cellIntersectsRect(px, py, cellSize, clearRect)) continue;
-            parts.push(svgModule(px, py, cellSize, options, fill));
+            parts.push(svgModule(px, py, cellSize, safeOptions, fill));
         }
     }
 
     const finderSize = cellSize * 7;
     const last = offset + (moduleCount - 7) * cellSize;
-    parts.push(svgFinder(offset, offset, finderSize, options, fill, light));
-    parts.push(svgFinder(last, offset, finderSize, options, fill, light));
-    parts.push(svgFinder(offset, last, finderSize, options, fill, light));
+    parts.push(svgFinder(offset, offset, finderSize, safeOptions, fill, light));
+    parts.push(svgFinder(last, offset, finderSize, safeOptions, fill, light));
+    parts.push(svgFinder(offset, last, finderSize, safeOptions, fill, light));
 
     if (decoration) {
         const { x, y, w, h, radius, matte } = decoration;
@@ -895,7 +927,7 @@ function buildSvg(qr, options) {
             parts.push(`<image href="${escapeXml(options.logo.src)}" x="${trimNumber(x)}" y="${trimNumber(y)}" width="${trimNumber(w)}" height="${trimNumber(h)}" preserveAspectRatio="xMidYMid meet"/>`);
         } else {
             parts.push(svgRect(x, y, w, h, radius, fill));
-            parts.push(`<text x="${size / 2}" y="${size / 2}" text-anchor="middle" dominant-baseline="middle" fill="#ffffff" font-family="Outfit, Arial, sans-serif" font-size="${Math.max(14, Math.floor(w * 0.28))}" font-weight="700">${escapeXml(options.badgeText)}</text>`);
+            parts.push(`<text x="${trimNumber(size / 2)}" y="${trimNumber(size / 2)}" text-anchor="middle" dominant-baseline="middle" fill="#ffffff" font-family="Outfit, Arial, sans-serif" font-size="${Math.max(14, Math.floor(w * 0.28))}" font-weight="700">${escapeXml(options.badgeText)}</text>`);
         }
     }
 
@@ -903,11 +935,13 @@ function buildSvg(qr, options) {
     return parts.join('');
 }
 
-function hexToRgb(hex) {
-    const normalized = hex.replace('#', '');
-    const value = normalized.length === 3
-        ? normalized.split('').map(char => char + char).join('')
-        : normalized;
+function hexToRgb(hex, fallback = '#000000') {
+    const raw = typeof hex === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(hex.trim())
+        ? hex.trim().slice(1)
+        : fallback.replace('#', '');
+    const value = raw.length === 3
+        ? raw.split('').map(char => char + char).join('')
+        : raw;
     return {
         r: parseInt(value.slice(0, 2), 16) / 255,
         g: parseInt(value.slice(2, 4), 16) / 255,
@@ -917,12 +951,17 @@ function hexToRgb(hex) {
 
 function buildEps(qr, options) {
     const moduleCount = qr.getModuleCount();
-    const size = options.outputSize;
-    const cellSize = size / (moduleCount + options.quietZone * 2);
-    const offset = options.quietZone * cellSize;
-    const fg = hexToRgb(options.fgColor);
-    const bg = hexToRgb(options.bgColor);
-    const drawSize = cellSize * options.moduleScale;
+    const rawSize = Number(options.outputSize);
+    const size = Number.isFinite(rawSize) ? Math.round(Math.min(4096, Math.max(64, rawSize))) : 512;
+    const rawQuiet = Number(options.quietZone);
+    const quiet = Number.isFinite(rawQuiet) ? Math.round(Math.min(16, Math.max(0, rawQuiet))) : 4;
+    const rawScale = Number(options.moduleScale);
+    const scale = Number.isFinite(rawScale) ? Math.min(1, Math.max(0.5, rawScale)) : 0.92;
+    const cellSize = size / (moduleCount + quiet * 2);
+    const offset = quiet * cellSize;
+    const fg = hexToRgb(options.fgColor, '#111827');
+    const bg = hexToRgb(options.bgColor, '#ffffff');
+    const drawSize = cellSize * scale;
     const commands = [
         '%!PS-Adobe-3.0 EPSF-3.0',
         `%%BoundingBox: 0 0 ${size} ${size}`,
@@ -1399,9 +1438,10 @@ function restoreSettings() {
     }
     if (!saved) return;
     suppressPersist = true;
-    if (saved.fg) fgColor.value = saved.fg;
-    if (saved.bg) bgColor.value = saved.bg;
-    if (saved.gradient) gradientColor.value = saved.gradient;
+    const validHex = value => typeof value === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(value.trim());
+    if (validHex(saved.fg)) fgColor.value = saved.fg.trim();
+    if (validHex(saved.bg)) bgColor.value = saved.bg.trim();
+    if (validHex(saved.gradient)) gradientColor.value = saved.gradient.trim();
     for (const [select, setting] of [
         [gradientType, saved.gradientType], [qrStyle, saved.qrStyle],
         [finderStyle, saved.finderStyle], [eccLevel, saved.ecc],
@@ -1410,10 +1450,14 @@ function restoreSettings() {
         const value = typeof setting === 'number' ? String(setting) : setting;
         if (Array.from(select.options).some(option => option.value === value)) select.value = value;
     }
-    if (saved.moduleScale) moduleScale.value = saved.moduleScale;
+    const savedScale = Number(saved.moduleScale);
+    if (Number.isInteger(savedScale) && savedScale >= 65 && savedScale <= 100) moduleScale.value = String(savedScale);
     if (typeof saved.useBadge === 'boolean') useBadge.checked = saved.useBadge;
-    if (saved.colorMode) setColorMode(saved.colorMode, { silent: true });
-    if (saved.preset) currentPreset = saved.preset;
+    if (['solid', 'gradient', 'transparent'].includes(saved.colorMode)) setColorMode(saved.colorMode, { silent: true });
+    if (typeof saved.preset === 'string' && (saved.preset === 'custom'
+        || (typeof STYLE_PRESETS === 'object' && Object.prototype.hasOwnProperty.call(STYLE_PRESETS, saved.preset)))) {
+        currentPreset = saved.preset;
+    }
     if (saved.format) selectedFormat = saved.format;
     suppressPersist = false;
 }

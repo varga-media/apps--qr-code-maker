@@ -916,3 +916,131 @@ test('a short QR with only a logo uses extra codewords while an unbranded QR sta
     app.sandbox.scheduleRender();
     assert.equal(app.render().qr.getModuleCount(), 21);
 });
+
+test('Wi-Fi rejects line breaks or NUL bytes and falls back to WPA on invalid security mode', () => {
+    const sandbox = vm.createContext({
+        qrTextEncoder: new TextEncoder(),
+        wifiSsid: { value: 'Buero\nGast' }, wifiPassword: { value: 'geheim' },
+        wifiHidden: { checked: false }, wifiSecurity: { value: 'WPA;P:injected' },
+    });
+    vm.runInContext(serializers + section('function getWifiInput(', 'function getEmailInput('), sandbox);
+    assert.equal(sandbox.getWifiInput().payload, null);
+    assert.match(sandbox.getWifiInput().hint, /Zeilenumbrueche/);
+
+    sandbox.wifiSsid.value = 'Buero';
+    sandbox.wifiPassword.value = 'pass\r\nword';
+    assert.equal(sandbox.getWifiInput().payload, null);
+    assert.match(sandbox.getWifiInput().hint, /Zeilenumbrueche/);
+
+    sandbox.wifiPassword.value = 'pass\u0000word';
+    assert.equal(sandbox.getWifiInput().payload, null);
+
+    sandbox.wifiPassword.value = 'geheim;1';
+    assert.equal(sandbox.getWifiInput().payload, 'WIFI:T:WPA;S:Buero;P:geheim\\;1;H:false;;');
+
+    sandbox.wifiSecurity.value = 'nopass';
+    sandbox.wifiPassword.value = 'ignored\nsecret';
+    assert.equal(sandbox.getWifiInput().payload, 'WIFI:T:nopass;S:Buero;H:false;;');
+});
+
+test('phone-only vCard populates a non-empty FN and strips NUL and lone surrogates', () => {
+    const field = value => ({ value });
+    const sandbox = vm.createContext({
+        vcardFirst: field(''), vcardLast: field(''), vcardOrg: field(''),
+        vcardPhone: field('+43 1 555\u000001\ud800'), vcardEmail: field(''), vcardUrl: field(''),
+    });
+    vm.runInContext(serializers + section('function getVCardInput(', 'function getPaypalInput('), sandbox);
+    const { payload } = sandbox.getVCardInput();
+    assert.equal(payload, [
+        'BEGIN:VCARD',
+        'VERSION:3.0',
+        'N:;;;;',
+        'FN:+43 1 55501\ufffd',
+        'TEL:+43 1 55501\ufffd',
+        'END:VCARD',
+        '',
+    ].join('\r\n'));
+});
+
+test('SVG builder normalizes malformed colors and clamps invalid sizes without emitting NaN', () => {
+    const buildSvg = loadSvgBuilder();
+    const qr = createMatrix('svg-hardening');
+    const svg = buildSvg(qr, {
+        outputSize: -50,
+        quietZone: Number.NaN,
+        moduleScale: 0,
+        logoSize: 5,
+        fgColor: 'red" onclick="alert(1)',
+        bgColor: '#ABC',
+        useGradient: true,
+        gradientColor: '#zzzzzz',
+        gradientType: 'radial',
+        useBadge: true,
+        badgeText: 'OK',
+    });
+    assert.ok(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"'));
+    assert.ok(svg.endsWith('</svg>'));
+    assert.ok(!/\bNaN\b|\bInfinity\b|onclick/i.test(svg));
+    assert.ok(svg.includes('fill="#aabbcc"'));
+    assert.ok(svg.includes('stop-color="#111827"'));
+
+    const fallbackSize = buildSvg(qr, {
+        outputSize: Number.NaN, quietZone: -3, moduleScale: Number.NaN,
+        fgColor: '#0f0', bgColor: 'invalid',
+    });
+    assert.ok(fallbackSize.includes('width="512" height="512" viewBox="0 0 512 512"'));
+    assert.ok(fallbackSize.includes('fill="#ffffff"'));
+    assert.ok(fallbackSize.includes('fill="#00ff00"'));
+});
+
+test('EPS builder and hexToRgb fall back safely on invalid colors and out-of-range sizes', () => {
+    const sandbox = vm.createContext({});
+    vm.runInContext(
+        section('function isFinderZone(', 'function drawModule(') +
+        section('function trimNumber(', 'function svgRect(') +
+        section('function hexToRgb(', 'function buildPdfBlob('), sandbox,
+    );
+    assert.deepEqual({ ...sandbox.hexToRgb('not-a-hex', '#ffffff') }, { r: 1, g: 1, b: 1 });
+    assert.deepEqual({ ...sandbox.hexToRgb('#0f0') }, { r: 0, g: 1, b: 0 });
+    const eps = sandbox.buildEps(createMatrix('eps-hardening'), {
+        outputSize: Number.NaN, quietZone: -2, moduleScale: 99,
+        fgColor: 'bad', bgColor: '#ggg', transparentBackground: false,
+    });
+    assert.ok(eps.includes('%%BoundingBox: 0 0 512 512'));
+    assert.ok(eps.includes('1.0000 1.0000 1.0000 setrgbcolor'));
+    assert.ok(!/NaN|Infinity/.test(eps));
+});
+
+test('restoreSettings ignores malformed colors, out-of-range moduleScale, and invalid modes or presets', () => {
+    const select = (value, ...allowed) => ({ value, options: [value, ...allowed].map(value => ({ value })) });
+    const modes = [];
+    const sandbox = vm.createContext({
+        SETTINGS_KEY: 'test', suppressPersist: false, currentPreset: 'orchid', selectedFormat: 'png',
+        STYLE_PRESETS: { klassik: {}, orchid: {} },
+        setColorMode: mode => modes.push(mode),
+        fgColor: { value: '#6c5ce7' }, bgColor: { value: '#ffffff' }, gradientColor: { value: '#9a8cff' },
+        moduleScale: { value: '92' }, useBadge: { checked: true },
+        gradientType: select('linear', 'radial'), qrStyle: select('rounded', 'square'),
+        finderStyle: select('rounded', 'square'), eccLevel: select('auto', 'H'),
+        quietZone: select('4', '2', '6'), pixelSize: select('512', '256', '1024', '2048'),
+        localStorage: { getItem: () => JSON.stringify({
+            fg: 'javascript:alert(1)', bg: '#12', gradient: '#fff',
+            moduleScale: '999', colorMode: 'invalid', preset: 'constructor',
+        }) },
+    });
+    vm.runInContext(section('function restoreSettings(', '// --- Format / Export ---'), sandbox);
+    sandbox.restoreSettings();
+    assert.equal(sandbox.fgColor.value, '#6c5ce7');
+    assert.equal(sandbox.bgColor.value, '#ffffff');
+    assert.equal(sandbox.gradientColor.value, '#fff');
+    assert.equal(sandbox.moduleScale.value, '92');
+    assert.deepEqual(modes, []);
+    assert.equal(sandbox.currentPreset, 'orchid');
+});
+
+test('scan check handles malformed hex colors without producing NaN contrast bypasses', () => {
+    const check = loadScanCheck();
+    const warnings = check(10, { fgColor: 'invalid', bgColor: '#000000' }, 'M');
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /Kontrast ist gering/);
+});
