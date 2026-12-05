@@ -1728,7 +1728,7 @@ const PAYLOAD_PATTERNS = [
 let suggestionTarget = null;
 
 function updateTypeSuggestion() {
-    const value = qrText.value.trim();
+    const value = typeof qrText.value === 'string' ? qrText.value.trim() : '';
     const match = PAYLOAD_PATTERNS.find(p => p.re.test(value));
     if (!match) {
         typeSuggestion.hidden = true;
