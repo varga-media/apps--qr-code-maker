@@ -896,7 +896,7 @@ function getRenderOptions() {
         logo: logoEnabled.checked ? uploadedLogo : null,
         logoSize: clampFiniteNumber(parseInt(logoSize.value, 10) / 100, 0.05, 0.4, 0.2),
         useBadge: useBadge.checked,
-        badgeText: wellFormedText(badgeText.value.trim().slice(0, 6)) || 'QR'
+        badgeText: wellFormedText((typeof badgeText.value === 'string' ? badgeText.value : '').trim().slice(0, 6)) || 'QR'
     };
 }
 
