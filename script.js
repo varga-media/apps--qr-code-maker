@@ -485,6 +485,13 @@ function updateMoreChip() {
 }
 
 function activateTab(tab) {
+    if (!tab || !tab.dataset || !Object.prototype.hasOwnProperty.call(TYPE_LABELS, tab.dataset.tab)) {
+        return;
+    }
+    const targetTab = tab.dataset.tab;
+    const targetPanel = document.getElementById(`${targetTab}Tab`);
+    if (!targetPanel) return;
+
     const tabs = document.querySelectorAll('.tab');
     const tabContents = document.querySelectorAll('.tab-content');
 
@@ -498,8 +505,8 @@ function activateTab(tab) {
     tab.classList.add('active');
     tab.setAttribute('aria-selected', 'true');
     tab.setAttribute('tabindex', '0');
-    currentTab = tab.dataset.tab;
-    document.getElementById(`${currentTab}Tab`).classList.add('active');
+    currentTab = targetTab;
+    targetPanel.classList.add('active');
     badgeText.value = TYPE_LABELS[currentTab].slice(0, 6).toUpperCase();
     updateMoreChip();
     closeMoreMenu();
@@ -908,10 +915,23 @@ function drawCenterDecoration(ctx, size, options, decoration) {
 }
 
 function renderToCanvas(qr, options) {
-    const moduleCount = qr.getModuleCount();
-    const actualSize = options.outputSize;
-    const cellSize = actualSize / (moduleCount + options.quietZone * 2);
-    const offset = options.quietZone * cellSize;
+    const moduleCount = qr && typeof qr.getModuleCount === 'function' ? qr.getModuleCount() : 0;
+    if (!Number.isInteger(moduleCount) || moduleCount < 21) {
+        throw new RangeError('Ungueltige QR-Matrix.');
+    }
+    const safeOptions = {
+        ...options,
+        fgColor: normalizeHexColor(options.fgColor, '#111827'),
+        bgColor: normalizeHexColor(options.bgColor, '#ffffff'),
+        gradientColor: normalizeHexColor(options.gradientColor, '#6c5ce7'),
+        outputSize: Math.round(clampFiniteNumber(options.outputSize, 64, 4096, 512)),
+        quietZone: Math.round(clampFiniteNumber(options.quietZone, 0, 16, 4)),
+        moduleScale: clampFiniteNumber(options.moduleScale, 0.5, 1, 0.92),
+        logoSize: clampFiniteNumber(options.logoSize, 0.05, 0.4, 0.2),
+    };
+    const actualSize = safeOptions.outputSize;
+    const cellSize = actualSize / (moduleCount + safeOptions.quietZone * 2);
+    const offset = safeOptions.quietZone * cellSize;
 
     const canvas = document.createElement('canvas');
     canvas.width = actualSize;
@@ -919,18 +939,21 @@ function renderToCanvas(qr, options) {
     canvas.setAttribute('aria-label', 'Generierter QR-Code');
     canvas.setAttribute('role', 'img');
     const ctx = canvas.getContext('2d');
+    if (!ctx) {
+        throw new Error('Canvas-Kontext fuer QR-Rendering nicht verfuegbar.');
+    }
     ctx.imageSmoothingEnabled = false;
 
     ctx.clearRect(0, 0, actualSize, actualSize);
-    if (!options.transparentBackground) {
-        ctx.fillStyle = options.bgColor;
+    if (!safeOptions.transparentBackground) {
+        ctx.fillStyle = safeOptions.bgColor;
         ctx.fillRect(0, 0, actualSize, actualSize);
     }
 
-    const fillStyle = getModuleFill(ctx, actualSize, options);
+    const fillStyle = getModuleFill(ctx, actualSize, safeOptions);
     ctx.fillStyle = fillStyle;
 
-    const decoration = getCenterDecoration(actualSize, options);
+    const decoration = getCenterDecoration(actualSize, safeOptions);
     const clearRect = decoration?.matte;
 
     for (let row = 0; row < moduleCount; row++) {
@@ -939,12 +962,12 @@ function renderToCanvas(qr, options) {
             const px = offset + col * cellSize;
             const py = offset + row * cellSize;
             if (cellIntersectsRect(px, py, cellSize, clearRect)) continue;
-            drawModule(ctx, px, py, cellSize, options);
+            drawModule(ctx, px, py, cellSize, safeOptions);
         }
     }
 
-    drawFinderPatterns(ctx, moduleCount, cellSize, offset, fillStyle, options);
-    drawCenterDecoration(ctx, actualSize, options, decoration);
+    drawFinderPatterns(ctx, moduleCount, cellSize, offset, fillStyle, safeOptions);
+    drawCenterDecoration(ctx, actualSize, safeOptions, decoration);
 
     return { canvas, ctx, actualSize };
 }
@@ -1004,7 +1027,10 @@ function svgFinder(x, y, size, options, fill, light) {
 }
 
 function buildSvg(qr, options) {
-    const moduleCount = qr.getModuleCount();
+    const moduleCount = qr && typeof qr.getModuleCount === 'function' ? qr.getModuleCount() : 0;
+    if (!Number.isInteger(moduleCount) || moduleCount < 21) {
+        throw new RangeError('Ungueltige QR-Matrix.');
+    }
     const size = Math.round(clampFiniteNumber(options.outputSize, 64, 4096, 512));
     const quiet = Math.round(clampFiniteNumber(options.quietZone, 0, 16, 4));
     const safeOptions = {
@@ -1088,7 +1114,10 @@ function hexToRgb(hex, fallback = '#000000') {
 }
 
 function buildEps(qr, options) {
-    const moduleCount = qr.getModuleCount();
+    const moduleCount = qr && typeof qr.getModuleCount === 'function' ? qr.getModuleCount() : 0;
+    if (!Number.isInteger(moduleCount) || moduleCount < 21) {
+        throw new RangeError('Ungueltige QR-Matrix.');
+    }
     const size = Math.round(clampFiniteNumber(options.outputSize, 64, 4096, 512));
     const quiet = Math.round(clampFiniteNumber(options.quietZone, 0, 16, 4));
     const scale = clampFiniteNumber(options.moduleScale, 0.5, 1, 0.92);
@@ -1264,13 +1293,22 @@ function runScanCheck(byteLength, options, ecc, moduleCount) {
     }
 
     if (options.logo || options.useBadge) {
-        const { matte } = getCenterDecoration(options.outputSize, options);
+        const decoration = getCenterDecoration(options.outputSize, options);
         const symbolSize = options.outputSize * moduleCount / (moduleCount + options.quietZone * 2);
-        const coverage = matte.w * matte.h / (symbolSize * symbolSize) * 100;
-        if (coverage > ECC_CAPACITY[ecc] * 0.6) {
-            warnings.push(options.logo
-                ? 'Logo verdeckt viel Flaeche - verkleinere das Logo oder erhoehe die Fehlerkorrektur.'
-                : 'Badge verdeckt viel Flaeche - schalte das Badge aus oder erhoehe die Fehlerkorrektur.');
+        if (decoration && Number.isFinite(symbolSize) && symbolSize > 0) {
+            const { matte } = decoration;
+            const coverage = matte.w * matte.h / (symbolSize * symbolSize) * 100;
+            const eccCapacity = Object.prototype.hasOwnProperty.call(ECC_CAPACITY, ecc)
+                ? ECC_CAPACITY[ecc]
+                : ECC_CAPACITY.M;
+            if (coverage > eccCapacity * 0.6) {
+                const hasLogo = typeof hasValidLogoDimensions === 'function'
+                    ? hasValidLogoDimensions(options.logo)
+                    : Boolean(options.logo);
+                warnings.push(hasLogo
+                    ? 'Logo verdeckt viel Flaeche - verkleinere das Logo oder erhoehe die Fehlerkorrektur.'
+                    : 'Badge verdeckt viel Flaeche - schalte das Badge aus oder erhoehe die Fehlerkorrektur.');
+            }
         }
     }
 
@@ -1394,8 +1432,8 @@ function markPreset(name) {
 }
 
 function applyStylePreset(name) {
+    if (typeof name !== 'string' || !Object.prototype.hasOwnProperty.call(STYLE_PRESETS, name)) return;
     const preset = STYLE_PRESETS[name];
-    if (!preset) return;
     suppressPersist = true;
     qrStyle.value = preset.qrStyle;
     finderStyle.value = preset.finderStyle;
@@ -1450,6 +1488,7 @@ function initStylePresets() {
 // --- Color Mode + Swatches ---
 
 function setColorMode(mode, opts = {}) {
+    if (!['solid', 'gradient', 'transparent'].includes(mode)) return;
     colorMode = mode;
     document.querySelectorAll('.mode-btn').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.colorMode === mode);
@@ -1530,8 +1569,29 @@ function updateTypeSuggestion() {
         suggestionTarget = null;
         return;
     }
-    // The email form cannot round-trip headers, escaped addresses or recipient lists.
-    const target = match.target === 'email' && /[?%,]/.test(value) ? 'more' : match.target;
+    if (match.target === 'email' && !value.replace(/^mailto:/i, '').trim()) {
+        typeSuggestion.hidden = true;
+        suggestionTarget = null;
+        return;
+    }
+    if (match.target === 'phone' && !value.replace(/^tel:/i, '').trim()) {
+        typeSuggestion.hidden = true;
+        suggestionTarget = null;
+        return;
+    }
+    // The email and phone forms only round-trip simple values without parameters, headers or control chars.
+    let target = match.target;
+    if (target === 'email') {
+        const rawAddr = value.replace(/^mailto:/i, '');
+        if (/[?%,;#]/.test(value) || CONTROL_CHAR_RE.test(rawAddr) || !EMAIL_ADDRESS_RE.test(rawAddr)) {
+            target = 'more';
+        }
+    } else if (target === 'phone') {
+        const rawPhone = value.replace(/^tel:/i, '').trim();
+        if (!isValidPhoneSyntax(rawPhone)) {
+            target = 'more';
+        }
+    }
     suggestionTarget = { target, value };
     typeSuggestionText.textContent = match.label;
     typeSuggestion.hidden = false;
