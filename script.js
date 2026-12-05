@@ -231,7 +231,9 @@ function normalizePaypalHandle(value) {
         .replace(/^@/, '')
         .replace(/^https?:\/\/(?:www\.)?paypal\.me\//i, '')
         .split(/[/?#]/, 1)[0];
-    return /^[a-z0-9][a-z0-9._-]*$/i.test(handle) ? handle : '';
+    return handle.length <= 64 && !handle.includes('..') && /^[a-z0-9][a-z0-9._-]*$/i.test(handle)
+        ? handle
+        : '';
 }
 
 function escapeXml(value) {
@@ -250,6 +252,9 @@ function validateImageFile(file) {
     if (!file) {
         return { valid: false, error: 'Keine Datei ausgewaehlt.' };
     }
+    if (typeof file.size !== 'number' || !Number.isFinite(file.size) || file.size <= 0) {
+        return { valid: false, error: 'Ungueltige oder leere Datei.' };
+    }
     if (file.size > MAX_FILE_SIZE) {
         const sizeMB = (file.size / (1024 * 1024)).toFixed(1);
         return { valid: false, error: `Datei zu gross (${sizeMB}MB). Maximum: 5MB.` };
@@ -261,7 +266,8 @@ function validateImageFile(file) {
 }
 
 function validateImageDimensions(width, height) {
-    if (!width || !height || width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION
+    if (!Number.isInteger(width) || !Number.isInteger(height)
+        || width < 1 || height < 1 || width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION
         || width * height > MAX_IMAGE_PIXELS) {
         throw new Error('Logo zu gross oder ungueltig: maximal 4096 Pixel je Kante und 8 Millionen Pixel insgesamt.');
     }
@@ -578,7 +584,12 @@ function getSmsInput() {
     if (!isValidPhoneSyntax(phone)) {
         return { payload: null, hint: 'Gib eine gueltige Telefonnummer fuer SMS ein (z. B. +43 660 1234567).' };
     }
-    return { payload: `SMSTO:${phone.replace(/\s+/g, '')}:${smsMessage.value}` };
+    const rawMessage = String(smsMessage.value);
+    if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(rawMessage)) {
+        return { payload: null, hint: 'Die SMS-Nachricht darf keine Steuerzeichen enthalten.' };
+    }
+    const safeMessage = rawMessage.replace(/[\uD800-\uDFFF]/gu, '\uFFFD');
+    return { payload: `SMSTO:${phone.replace(/\s+/g, '')}:${safeMessage}` };
 }
 
 function getVCardInput() {
@@ -613,8 +624,11 @@ function getPaypalInput() {
     const handle = normalizePaypalHandle(paypalHandle.value);
     if (!handle) return { payload: null, hint: 'Gib einen gueltigen PayPal.me Namen ein.' };
     const amount = paypalAmount.value.trim().replace(',', '.');
-    if (amount && !/^\d+(?:\.\d+)?$/.test(amount)) {
-        return { payload: null, hint: 'Gib einen gueltigen Betrag ein, z. B. 25,00.' };
+    if (amount) {
+        const numeric = Number(amount);
+        if (!/^\d+(?:\.\d{1,2})?$/.test(amount) || !Number.isFinite(numeric) || numeric <= 0 || numeric > 1_000_000) {
+            return { payload: null, hint: 'Gib einen gueltigen Betrag ein, z. B. 25,00.' };
+        }
     }
     return { payload: `https://paypal.me/${encodeUriField(handle)}${amount ? `/${encodeUriField(amount)}` : ''}` };
 }
@@ -1574,9 +1588,12 @@ function getHistory() {
         const items = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
         if (!Array.isArray(items)) return [];
         const history = [];
+        const historyControlRe = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
         for (const entry of items) {
-            if (entry && typeof entry.type === 'string' && entry.type.trim() &&
-                typeof entry.time === 'string' && entry.time.trim() &&
+            if (entry && typeof entry.type === 'string' && entry.type.trim() && entry.type.length <= 64 &&
+                !historyControlRe.test(entry.type) &&
+                typeof entry.time === 'string' && entry.time.trim() && entry.time.length <= 64 &&
+                !historyControlRe.test(entry.time) &&
                 ['png', 'svg', 'pdf', 'eps', 'share'].includes(entry.format)) {
                 history.push(entry);
                 if (history.length === 8) break;
