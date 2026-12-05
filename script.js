@@ -2186,6 +2186,7 @@ shareBtn.addEventListener('click', async () => {
             const files = [new File([blob], `qrcode-${getTimestampSuffix()}.png`, { type: 'image/png' })];
             if (navigator.canShare({ files })) {
                 await navigator.share({ files, title: 'QR-Code' });
+                recordExport('share', preview.type);
                 return;
             }
         }
@@ -2194,8 +2195,8 @@ shareBtn.addEventListener('click', async () => {
         if (exportPreview === preview) {
             setStatus('ok', 'Inhalt kopiert', 'Der QR-Inhalt wurde in die Zwischenablage kopiert.');
         }
-    } catch {
-        if (exportPreview === preview) {
+    } catch (err) {
+        if (err?.name !== 'AbortError' && exportPreview === preview) {
             showError('Teilen ist in diesem Browser nicht verfuegbar.');
         }
     } finally {
