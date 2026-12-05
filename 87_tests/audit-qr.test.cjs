@@ -400,6 +400,42 @@ test('export history tolerates malformed records and unavailable storage', () =>
     assert.equal(sandbox.getHistory().length, 0);
 });
 
+function readSavedHistory(items) {
+    const sandbox = vm.createContext({
+        HISTORY_KEY: 'test',
+        localStorage: { getItem: () => JSON.stringify(items) },
+    });
+    vm.runInContext(section('function getHistory(', 'function saveHistory('), sandbox);
+    return JSON.parse(JSON.stringify(sandbox.getHistory()));
+}
+
+test('export history limits the list to eight valid entries', () => {
+    const valid = Array.from({ length: 9 }, (_, i) => ({ type: 'Link', format: 'png', time: `10:0${i}` }));
+    const saved = [null, ...valid.slice(0, 5), { ...valid[0], format: 'invalid' }, ...valid.slice(5)];
+    assert.deepEqual(readSavedHistory(saved).map(entry => entry.time), valid.slice(0, 8).map(entry => entry.time));
+});
+
+test('export history ignores entries with blank labels or times', () => {
+    const valid = { type: 'WLAN', format: 'svg', time: '10:00' };
+    for (const blank of ['', ' \t\u00a0']) {
+        assert.deepEqual(readSavedHistory([{ ...valid, type: blank }, { ...valid, time: blank }]), []);
+    }
+});
+
+test('export history preserves repeated exports and list order across the year boundary', () => {
+    const newest = { type: 'Text', format: 'svg', time: '01.01., 00:01' };
+    const older = { type: 'WLAN', format: 'png', time: '31.12., 23:59' };
+    const saved = [newest, null, older, older];
+    assert.deepEqual(readSavedHistory(saved), [newest, older, older]);
+});
+
+test('export history keeps literal labels and accepts only exact format keys', () => {
+    const valid = { type: ' Café + WLAN [#1] <b> & ', format: 'share', time: '10:00' };
+    const invalid = ['', ' png ', 'constructor', '__proto__', 'png/../svg', 'svg\u0000']
+        .map(format => ({ ...valid, format }));
+    assert.deepEqual(readSavedHistory([...invalid, valid]), [valid]);
+});
+
 test('styled EPS exports retain continuous finder patterns at print resolution', t => {
     for (const program of ['gs', 'zbarimg']) {
         const probe = spawnSync(program, ['--version'], { stdio: 'ignore' });

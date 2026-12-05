@@ -1541,8 +1541,16 @@ function getHistory() {
     try {
         const items = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
         if (!Array.isArray(items)) return [];
-        return items.slice(0, 8).filter(entry => entry && typeof entry.type === 'string' &&
-            typeof entry.time === 'string' && ['png', 'svg', 'pdf', 'eps', 'share'].includes(entry.format));
+        const history = [];
+        for (const entry of items) {
+            if (entry && typeof entry.type === 'string' && entry.type.trim() &&
+                typeof entry.time === 'string' && entry.time.trim() &&
+                ['png', 'svg', 'pdf', 'eps', 'share'].includes(entry.format)) {
+                history.push(entry);
+                if (history.length === 8) break;
+            }
+        }
+        return history;
     } catch (err) {
         return [];
     }
