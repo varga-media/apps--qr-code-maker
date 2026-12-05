@@ -826,7 +826,7 @@ function getPaypalInput() {
 }
 
 function getInputResult() {
-    if (currentTab === 'link') return getPlainInput(qrText.value.trim(), 'Gib eine URL oder einen Text ein.');
+    if (currentTab === 'link') return getPlainInput(typeof qrText.value === 'string' ? qrText.value.trim() : '', 'Gib eine URL oder einen Text ein.');
     if (currentTab === 'text') return getPlainInput(plainText.value, 'Gib einen Text ein.');
     if (currentTab === 'wifi') return getWifiInput();
     if (currentTab === 'email') return getEmailInput();
