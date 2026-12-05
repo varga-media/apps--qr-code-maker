@@ -2023,7 +2023,7 @@ function resetApp() {
 // --- Event Listeners ---
 
 function updateCharacterCount() {
-    charCount.textContent = String(qrText.value.length);
+    charCount.textContent = String(typeof qrText.value === 'string' ? qrText.value.length : 0);
 }
 
 qrText.addEventListener('input', () => {
