@@ -780,7 +780,7 @@ function isValidPhoneSyntax(phone) {
     }
     let parentheses = 0;
     for (const character of phone) {
-        if (character === '(') parentheses++;
+        if (character === '(' && parentheses++) return false;
         if (character === ')' && --parentheses < 0) return false;
     }
     return parentheses === 0;
