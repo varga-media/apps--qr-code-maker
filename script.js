@@ -179,7 +179,7 @@ const CONTROL_CHAR_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
 const EMAIL_ADDRESS_RE = /^[^\s@,;?#<>]+@[^\s@,;?#<>]+\.[^\s@,;?#<>]+$/;
 
 function isValidIpv6Literal(host) {
-    if (!host || host.includes(':::')) return false;
+    if (typeof host !== 'string' || !host || host.includes(':::')) return false;
     const doubleColon = host.split('::');
     if (doubleColon.length > 2) return false;
     const parts = doubleColon.flatMap(section => (section ? section.split(':') : []));
