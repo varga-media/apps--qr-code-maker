@@ -1043,21 +1043,23 @@ function drawFinderPatterns(ctx, moduleCount, cellSize, offset, fillStyle, optio
 
 function drawCenterDecoration(ctx, size, options, decoration) {
     if (!decoration) return;
+    const opts = options && typeof options === 'object' ? options : {};
     const { x, y, w, h, radius, matte } = decoration;
-    paintLightArea(ctx, matte.x, matte.y, matte.w, matte.h, radius, options);
-    if (hasValidLogoDimensions(options.logo)) {
-        ctx.drawImage(options.logo, x, y, w, h);
+    paintLightArea(ctx, matte.x, matte.y, matte.w, matte.h, radius, opts);
+    if (hasValidLogoDimensions(opts.logo)) {
+        ctx.drawImage(opts.logo, x, y, w, h);
         return;
     }
 
     ctx.save();
-    ctx.fillStyle = getModuleFill(ctx, size, options);
+    ctx.fillStyle = getModuleFill(ctx, size, opts);
     fillRoundedRect(ctx, x, y, w, h, radius);
     ctx.fillStyle = '#ffffff';
     ctx.font = `700 ${Math.max(14, Math.floor(w * 0.28))}px Outfit, Arial, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(options.badgeText, size / 2, size / 2);
+    const badgeText = typeof opts.badgeText === 'string' && opts.badgeText.trim() ? opts.badgeText : 'QR';
+    ctx.fillText(badgeText, size / 2, size / 2);
     ctx.restore();
 }
 
