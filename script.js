@@ -1193,20 +1193,21 @@ function svgCircle(cx, cy, radius, fill) {
 }
 
 function svgModule(x, y, cellSize, options, fill) {
-    const size = cellSize * options.moduleScale;
+    const opts = options && typeof options === 'object' ? options : {};
+    const size = cellSize * clampFiniteNumber(opts.moduleScale, 0.5, 1, 0.92);
     const offset = (cellSize - size) / 2;
     const px = x + offset;
     const py = y + offset;
 
-    if (options.qrStyle === 'dots') {
+    if (opts.qrStyle === 'dots') {
         return svgCircle(px + size / 2, py + size / 2, size / 2, fill);
     }
 
-    if (options.qrStyle === 'rounded') {
+    if (opts.qrStyle === 'rounded') {
         return svgRect(px, py, size, size, size * 0.28, fill);
     }
 
-    if (options.qrStyle === 'classy') {
+    if (opts.qrStyle === 'classy') {
         return svgRect(px, py, size, size, size * 0.48, fill);
     }
 
