@@ -1376,6 +1376,26 @@ function buildEps(qr, options) {
         commands.push(`${trimNumber(x + 2 * cellSize)} ${trimNumber(y + 2 * cellSize)} ${trimNumber(3 * cellSize)} ${trimNumber(3 * cellSize)} rectfill`);
     }
 
+    const hasLogo = opts.logo && Number.isFinite(opts.logo.naturalWidth) && opts.logo.naturalWidth > 0
+        && Number.isFinite(opts.logo.naturalHeight) && opts.logo.naturalHeight > 0;
+    if (opts.useBadge && !hasLogo) {
+        const w = size * clampFiniteNumber(opts.logoSize, 0.05, 0.4, 0.2);
+        const h = w;
+        const x = (size - w) / 2;
+        const y = (size - h) / 2;
+        const padding = Math.max(8, size * 0.018);
+        const matte = { x: x - padding, y: y - padding, w: w + padding * 2, h: h + padding * 2 };
+        commands.push('1.0000 1.0000 1.0000 setrgbcolor');
+        commands.push(`${trimNumber(matte.x)} ${trimNumber(size - matte.y - matte.h)} ${trimNumber(matte.w)} ${trimNumber(matte.h)} rectfill`);
+        commands.push(`${fg.r.toFixed(4)} ${fg.g.toFixed(4)} ${fg.b.toFixed(4)} setrgbcolor`);
+        commands.push(`${trimNumber(x)} ${trimNumber(size - y - h)} ${trimNumber(w)} ${trimNumber(h)} rectfill`);
+        const badgeText = (typeof opts.badgeText === 'string' && opts.badgeText.trim() ? opts.badgeText : 'QR')
+            .replace(/[^\x20-\x7e]/g, '?').replace(/[\\()]/g, '\\$&');
+        commands.push(`/Helvetica-Bold findfont ${trimNumber(Math.max(14, Math.floor(w * 0.28)))} scalefont setfont`);
+        commands.push(`1.0000 1.0000 1.0000 setrgbcolor`);
+        commands.push(`${trimNumber(size / 2)} ${trimNumber(size / 2 - h / 2)} moveto (${badgeText}) dup stringwidth pop 2 div neg 0 rmoveto show`);
+    }
+
     commands.push('showpage', '%%EOF');
     return commands.join('\n');
 }
