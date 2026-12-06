@@ -174,6 +174,7 @@ function encodeUriField(value) {
 
 const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 const WIFI_SECURITY_MODES = new Set(['WPA', 'WEP', 'nopass']);
+const WPA_PASSPHRASE_MIN_BYTES = 8;
 const WPA_PASSPHRASE_BYTE_LIMIT = 63;
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
 const EMAIL_ADDRESS_RE = /^[^\s@,;?#<>]+@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
@@ -721,6 +722,9 @@ function getWifiInput() {
         if (CONTROL_CHAR_RE.test(rawPassword)) {
             return { payload: null, hint: 'Das WLAN-Passwort darf keine Zeilenumbrueche oder Steuerzeichen enthalten.' };
         }
+    }
+    if (security === 'WPA' && qrTextEncoder.encode(rawPassword).length < WPA_PASSPHRASE_MIN_BYTES) {
+        return { payload: null, hint: `Das WPA/WPA2-Passwort muss mindestens ${WPA_PASSPHRASE_MIN_BYTES} UTF-8-Bytes lang sein.` };
     }
     if (security === 'WPA' && (rawPassword.length > WPA_PASSPHRASE_BYTE_LIMIT ||
         qrTextEncoder.encode(rawPassword).length > WPA_PASSPHRASE_BYTE_LIMIT)) {
