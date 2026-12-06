@@ -679,6 +679,7 @@ function initTabs() {
     if (tabList) {
         tabList.addEventListener('keydown', (e) => {
             const tabsArray = Array.from(tabs);
+            if (!tabsArray.length) return;
             const currentIndex = tabsArray.findIndex(t => t.getAttribute('aria-selected') === 'true');
 
             let newIndex = -1;
