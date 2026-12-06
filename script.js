@@ -1215,7 +1215,8 @@ function svgModule(x, y, cellSize, options, fill) {
 }
 
 function svgFinder(x, y, size, options, fill, light) {
-    if (options.finderStyle === 'circle') {
+    const opts = options && typeof options === 'object' ? options : {};
+    if (opts.finderStyle === 'circle') {
         return [
             svgCircle(x + size / 2, y + size / 2, size / 2, fill),
             svgCircle(x + size / 2, y + size / 2, size * 2.5 / 7, light),
@@ -1223,7 +1224,7 @@ function svgFinder(x, y, size, options, fill, light) {
         ].join('');
     }
 
-    const radius = options.finderStyle === 'rounded' ? size * 0.18 : 0;
+    const radius = opts.finderStyle === 'rounded' ? size * 0.18 : 0;
     return [
         svgRect(x, y, size, size, radius, fill),
         svgRect(x + size / 7, y + size / 7, size * 5 / 7, size * 5 / 7, radius, light),
