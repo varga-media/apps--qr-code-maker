@@ -827,7 +827,7 @@ function getVCardInput() {
     const last = escapeVCardField(vcardLast.value);
     const org = escapeVCardField(vcardOrg.value);
     const rawPhone = typeof vcardPhone.value === 'string' ? vcardPhone.value : '';
-    if (rawPhone !== wellFormedText(rawPhone)) {
+    if (rawPhone !== wellFormedText(rawPhone) || CONTROL_CHAR_RE.test(rawPhone)) {
         return { payload: null, hint: 'Gib eine gueltige Telefonnummer fuer die vCard ein.' };
     }
     const phone = escapeVCardField(rawPhone);
