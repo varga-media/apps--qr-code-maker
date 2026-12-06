@@ -1553,7 +1553,8 @@ function renderPreview() {
     }
 }
 
-function scheduleRender({ preserveError = false } = {}) {
+function scheduleRender(options = {}) {
+    const preserveError = Boolean(options?.preserveError);
     invalidatePreview();
     window.clearTimeout(renderTimer);
     renderTimer = window.setTimeout(() => {
