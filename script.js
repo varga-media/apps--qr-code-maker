@@ -206,10 +206,17 @@ function isValidHttpUrl(value) {
     }
     const match = /^https?:\/\/(\[[^\]]+\]|[^\s\\/?#@:[\]]+)(?::(\d{1,5}))?(?:[/?#][^\s\\]*)?$/i.exec(value);
     if (!match) return false;
-    const host = match[1];
+    let host = match[1];
     if (host.startsWith('[')) {
         if (!host.endsWith(']') || !isValidIpv6Literal(host.slice(1, -1))) return false;
     } else {
+        if (/[^\x00-\x7f]/.test(host)) {
+            try {
+                host = new URL(`http://${host}`).hostname;
+            } catch {
+                return false;
+            }
+        }
         if (host.length > 253 || host.startsWith('.') || host.endsWith('.') || host.includes('..')) return false;
         const labels = host.split('.');
         if (!labels.every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))) {
