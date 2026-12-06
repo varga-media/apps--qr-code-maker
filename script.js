@@ -1084,11 +1084,12 @@ function drawFinderShape(ctx, x, y, size, style, fillStyle, options) {
 }
 
 function drawFinderPatterns(ctx, moduleCount, cellSize, offset, fillStyle, options) {
+    const opts = options && typeof options === 'object' ? options : {};
     const finderSize = cellSize * 7;
     const last = offset + (moduleCount - 7) * cellSize;
-    drawFinderShape(ctx, offset, offset, finderSize, options.finderStyle, fillStyle, options);
-    drawFinderShape(ctx, last, offset, finderSize, options.finderStyle, fillStyle, options);
-    drawFinderShape(ctx, offset, last, finderSize, options.finderStyle, fillStyle, options);
+    drawFinderShape(ctx, offset, offset, finderSize, opts.finderStyle, fillStyle, opts);
+    drawFinderShape(ctx, last, offset, finderSize, opts.finderStyle, fillStyle, opts);
+    drawFinderShape(ctx, offset, last, finderSize, opts.finderStyle, fillStyle, opts);
 }
 
 function drawCenterDecoration(ctx, size, options, decoration) {
