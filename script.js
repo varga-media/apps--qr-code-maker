@@ -745,7 +745,7 @@ function getWifiInput() {
 function getEmailInput() {
     const to = typeof emailTo.value === 'string' ? emailTo.value.trim() : '';
     if (!to) return { payload: null, hint: 'Gib eine E-Mail-Adresse ein.' };
-    if (to.length > 254 || CONTROL_CHAR_RE.test(to) || !EMAIL_ADDRESS_RE.test(to)) {
+    if (to.length > 254 || encodeUriField(to.slice(0, to.lastIndexOf('@'))).replace(/%[0-9a-f]{2}/gi, 'x').length > 64 || CONTROL_CHAR_RE.test(to) || !EMAIL_ADDRESS_RE.test(to)) {
         return { payload: null, hint: 'Gib eine gueltige E-Mail-Adresse ohne Steuerzeichen ein.' };
     }
     const rawSubject = typeof emailSubject.value === 'string' ? emailSubject.value.trim() : '';
@@ -815,7 +815,8 @@ function getVCardInput() {
     if (phone && (phone.length > 32 || !/^\+?[0-9().\- \ufffd]+$/.test(phone) || !/[0-9]/.test(phone))) {
         return { payload: null, hint: 'Gib eine gueltige Telefonnummer fuer die vCard ein.' };
     }
-    if (rawEmail && (rawEmail.length > 254 || CONTROL_CHAR_RE.test(rawEmail) || !EMAIL_ADDRESS_RE.test(rawEmail))) {
+    if (rawEmail && (rawEmail.length > 254 || encodeUriField(rawEmail.slice(0, rawEmail.lastIndexOf('@'))).replace(/%[0-9a-f]{2}/gi, 'x').length > 64
+        || CONTROL_CHAR_RE.test(rawEmail) || !EMAIL_ADDRESS_RE.test(rawEmail))) {
         return { payload: null, hint: 'Gib eine gueltige E-Mail-Adresse fuer die vCard ein.' };
     }
     const email = escapeVCardField(rawEmail);
