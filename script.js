@@ -217,8 +217,9 @@ function isValidHttpUrl(value) {
                 return false;
             }
         }
-        if (host.length > 253 || host.startsWith('.') || host.endsWith('.') || host.includes('..')) return false;
-        const labels = host.split('.');
+        const dnsName = host.endsWith('.') ? host.slice(0, -1) : host;
+        if (dnsName.length > 253 || dnsName.startsWith('.') || dnsName.includes('..')) return false;
+        const labels = dnsName.split('.');
         if (!labels.every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))) {
             return false;
         }
