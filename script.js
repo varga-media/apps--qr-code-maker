@@ -1450,6 +1450,7 @@ function relativeLuminance(hex) {
 }
 
 function runScanCheck(byteLength, options, ecc, moduleCount) {
+    options = options && typeof options === 'object' ? options : {};
     const warnings = [];
     const bg = relativeLuminance(options.transparentBackground ? '#ffffff' : options.bgColor);
     const fg = relativeLuminance(options.fgColor);
