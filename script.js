@@ -228,6 +228,16 @@ function isValidHttpUrl(value) {
             && (labels.length !== 4 || !labels.every(octet => /^(?:0|[1-9]\d{0,2})$/.test(octet) && Number(octet) <= 255))) {
             return false;
         }
+        const finalLabel = labels[labels.length - 1];
+        if (/^(?:0x[0-9a-f]*|[0-9]+)$/i.test(finalLabel)
+            && !(labels.length === 4 && labels.every(label => /^(?:0|[1-9]\d{0,2})$/.test(label)))) {
+            try {
+                // Browsers normalize legacy hexadecimal/octal/shorthand IPv4 hosts.
+                if (new URL(`http://${host}`).hostname.toLowerCase() !== host.toLowerCase()) return false;
+            } catch {
+                return false;
+            }
+        }
     }
     if (match[2] !== undefined) {
         if (!/^[1-9]\d{0,4}$/.test(match[2])) return false;
