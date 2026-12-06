@@ -733,7 +733,8 @@ function getWifiInput() {
     if (security === 'WPA' && qrTextEncoder.encode(rawPassword).length < WPA_PASSPHRASE_MIN_BYTES) {
         return { payload: null, hint: `Das WPA/WPA2-Passwort muss mindestens ${WPA_PASSPHRASE_MIN_BYTES} UTF-8-Bytes lang sein.` };
     }
-    if (security === 'WPA' && (rawPassword.length > WPA_PASSPHRASE_BYTE_LIMIT ||
+    if (security === 'WPA' && !/^[0-9a-f]{64}$/i.test(rawPassword) &&
+        (rawPassword.length > WPA_PASSPHRASE_BYTE_LIMIT ||
         qrTextEncoder.encode(rawPassword).length > WPA_PASSPHRASE_BYTE_LIMIT)) {
         return { payload: null, hint: `Das WPA/WPA2-Passwort darf maximal ${WPA_PASSPHRASE_BYTE_LIMIT} UTF-8-Bytes lang sein.` };
     }
