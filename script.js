@@ -1846,7 +1846,7 @@ function updateTypeSuggestion() {
     let target = match.target;
     if (target === 'email') {
         const rawAddr = value.replace(/^mailto:/i, '');
-        if (rawAddr.length > 254 || /[?%,;#]/.test(value) || CONTROL_CHAR_RE.test(rawAddr) || !EMAIL_ADDRESS_RE.test(rawAddr)) {
+        if (rawAddr.length > 254 || encodeURIComponent(rawAddr.slice(0, rawAddr.lastIndexOf('@')).replace(/[\uD800-\uDFFF]/gu, '\uFFFD')).replace(/%[0-9a-f]{2}/gi, 'x').length > 64 || /[?%,;#]/.test(value) || CONTROL_CHAR_RE.test(rawAddr) || !EMAIL_ADDRESS_RE.test(rawAddr)) {
             target = 'more';
         }
     } else if (target === 'phone') {
