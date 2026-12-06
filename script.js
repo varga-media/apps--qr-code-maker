@@ -762,12 +762,17 @@ function getEmailInput() {
 }
 
 function isValidPhoneSyntax(phone) {
-    return typeof phone === 'string'
-        && phone.length > 0
-        && phone.length <= 32
-        && !/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(phone)
-        && /^\+?[0-9().\- ]+$/.test(phone)
-        && /[0-9]/.test(phone);
+    if (typeof phone !== 'string' || phone.length === 0 || phone.length > 32
+        || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(phone)
+        || !/^\+?[0-9().\- ]+$/.test(phone) || !/[0-9]/.test(phone)) {
+        return false;
+    }
+    let parentheses = 0;
+    for (const character of phone) {
+        if (character === '(') parentheses++;
+        if (character === ')' && --parentheses < 0) return false;
+    }
+    return parentheses === 0;
 }
 
 function getPhoneInput() {
