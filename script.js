@@ -1391,6 +1391,9 @@ function buildPdfBlob(canvas) {
 }
 
 function canvasToBlob(canvas, type) {
+    if (!canvas || typeof canvas.toBlob !== 'function') {
+        return Promise.reject(new Error('Canvas export failed'));
+    }
     return new Promise((resolve, reject) => {
         canvas.toBlob(blob => {
             if (blob && blob.size > 0 && blob.type === type) {
