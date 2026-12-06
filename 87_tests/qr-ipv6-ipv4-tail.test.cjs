@@ -24,9 +24,13 @@ test('IPv6 literals with a valid IPv4 tail are accepted, malformed tails are rej
 });
 
 test('IPv6 compression must omit at least one group', () => {
-    assert.equal(sandbox.isValidIpv6Literal('1:2:3:4:5:6:7::'), false);
-    assert.equal(sandbox.isValidHttpUrl('https://[1:2:3:4:5:6:7::]/'), false);
+    assert.equal(sandbox.isValidIpv6Literal('1:2:3:4:5:6:7::'), true);
+    assert.equal(sandbox.isValidIpv6Literal('1:2:3:4:5:6:7:8::'), false);
+    assert.equal(sandbox.isValidHttpUrl('https://[1:2:3:4:5:6:7::]/'), true);
+    assert.equal(sandbox.isValidHttpUrl('https://[1:2:3:4:5:6:7:8::]/'), false);
     sandbox.vcardUrl.value = 'https://[1:2:3:4:5:6:7::]/';
+    assert.match(sandbox.getVCardInput().payload, /URL:https:\/\/\[1:2:3:4:5:6:7::\]\//);
+    sandbox.vcardUrl.value = 'https://[1:2:3:4:5:6:7:8::]/';
     assert.equal(sandbox.getVCardInput().payload, null);
     sandbox.vcardUrl.value = 'https://[::ffff:192.0.2.1]/';
     assert.equal(sandbox.isValidIpv6Literal('1:2:3:4:5::8'), true);
