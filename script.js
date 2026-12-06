@@ -204,6 +204,7 @@ function isValidHttpUrl(value) {
     if (typeof value !== 'string' || value.length > 2048 || CONTROL_CHAR_RE.test(value)) {
         return false;
     }
+    if (/%(?![0-9a-f]{2})/i.test(value)) return false;
     const match = /^https?:\/\/(\[[^\]]+\]|[^\s\\/?#@:[\]]+)(?::(\d{1,5}))?(?:[/?#][^\s\\]*)?$/i.exec(value);
     if (!match) return false;
     let host = match[1];
