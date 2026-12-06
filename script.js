@@ -1246,9 +1246,12 @@ function buildSvg(qr, options) {
 }
 
 function hexToRgb(hex, fallback = '#000000') {
+    const safeFallback = typeof fallback === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(fallback.trim())
+        ? fallback.trim().slice(1)
+        : '000000';
     const raw = typeof hex === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(hex.trim())
         ? hex.trim().slice(1)
-        : fallback.replace('#', '');
+        : safeFallback;
     const value = raw.length === 3
         ? raw.split('').map(char => char + char).join('')
         : raw;
