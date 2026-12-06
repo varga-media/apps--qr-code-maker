@@ -777,7 +777,7 @@ function getEmailInput() {
 function isValidPhoneSyntax(phone) {
     if (typeof phone !== 'string' || phone.length === 0 || phone.length > 32
         || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(phone)
-        || !/^\+?[0-9().\- ]+$/.test(phone) || !/[0-9]/.test(phone)) {
+        || !/^\+?[0-9().\- ]+$/.test(phone) || !/[0-9]/.test(phone) || /\(\s*\)/.test(phone)) {
         return false;
     }
     let parentheses = 0;
