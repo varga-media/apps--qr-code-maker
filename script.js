@@ -667,7 +667,7 @@ function initTabs() {
     });
 
     document.addEventListener('click', (e) => {
-        if (!moreTypesMenu.hidden && !e.target.closest('.more-wrap')) {
+        if (!moreTypesMenu.hidden && !(e.target && typeof e.target.closest === 'function' && e.target.closest('.more-wrap'))) {
             closeMoreMenu();
         }
     });
