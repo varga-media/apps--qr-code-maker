@@ -947,8 +947,9 @@ function getModuleFill(ctx, size, options) {
 }
 
 function paintLightArea(ctx, x, y, width, height, radius, options) {
+    const opts = options && typeof options === 'object' ? options : {};
     ctx.save();
-    ctx.fillStyle = options.transparentBackground ? '#ffffff' : options.bgColor;
+    ctx.fillStyle = opts.transparentBackground ? '#ffffff' : normalizeHexColor(opts.bgColor, '#ffffff');
     fillRoundedRect(ctx, x, y, width, height, radius);
     ctx.restore();
 }
