@@ -832,7 +832,7 @@ function getVCardInput() {
     }
     const phone = escapeVCardField(rawPhone);
     const rawEmail = typeof vcardEmail.value === 'string' ? vcardEmail.value.trim() : '';
-    if (phone && (phone.length > 32 || !/^(?:[^()]|\([^()]*\))*$/.test(phone) || !/^\+?[0-9().\- \ufffd]+$/.test(phone) || !/[0-9]/.test(phone))) {
+    if (phone && (phone.length > 32 || !/^(?:[^()]|\([^()]*\))*$/.test(phone) || /\(\s*\)/.test(phone) || !/^\+?[0-9().\- \ufffd]+$/.test(phone) || !/[0-9]/.test(phone))) {
         return { payload: null, hint: 'Gib eine gueltige Telefonnummer fuer die vCard ein.' };
     }
     if (rawEmail && (rawEmail.length > 254 || encodeUriField(rawEmail.slice(0, rawEmail.lastIndexOf('@'))).replace(/%[0-9a-f]{2}/gi, 'x').length > 64
