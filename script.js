@@ -1664,7 +1664,7 @@ function setColorMode(mode, opts = {}) {
     });
     gradientField.hidden = mode !== 'gradient';
     bgField.hidden = mode === 'transparent';
-    if (!opts.silent) {
+    if (!opts?.silent) {
         markPreset('custom');
         scheduleRender();
     }
