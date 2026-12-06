@@ -1115,7 +1115,9 @@ function drawCenterDecoration(ctx, size, options, decoration) {
 }
 
 function renderToCanvas(qr, options) {
-    const moduleCount = qr && typeof qr.getModuleCount === 'function' ? qr.getModuleCount() : 0;
+    const moduleCount = qr && typeof qr.getModuleCount === 'function' && typeof qr.isDark === 'function'
+        ? qr.getModuleCount()
+        : 0;
     if (!Number.isInteger(moduleCount) || moduleCount < 21) {
         throw new RangeError('Ungueltige QR-Matrix.');
     }
@@ -1234,7 +1236,9 @@ function svgFinder(x, y, size, options, fill, light) {
 }
 
 function buildSvg(qr, options) {
-    const moduleCount = qr && typeof qr.getModuleCount === 'function' ? qr.getModuleCount() : 0;
+    const moduleCount = qr && typeof qr.getModuleCount === 'function' && typeof qr.isDark === 'function'
+        ? qr.getModuleCount()
+        : 0;
     if (!Number.isInteger(moduleCount) || moduleCount < 21) {
         throw new RangeError('Ungueltige QR-Matrix.');
     }
@@ -1326,7 +1330,9 @@ function hexToRgb(hex, fallback = '#000000') {
 }
 
 function buildEps(qr, options) {
-    const moduleCount = qr && typeof qr.getModuleCount === 'function' ? qr.getModuleCount() : 0;
+    const moduleCount = qr && typeof qr.getModuleCount === 'function' && typeof qr.isDark === 'function'
+        ? qr.getModuleCount()
+        : 0;
     if (!Number.isInteger(moduleCount) || moduleCount < 21) {
         throw new RangeError('Ungueltige QR-Matrix.');
     }
