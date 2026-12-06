@@ -928,18 +928,21 @@ function fillCircle(ctx, x, y, radius) {
 }
 
 function getModuleFill(ctx, size, options) {
-    if (!options.useGradient) return options.fgColor;
+    const opts = options && typeof options === 'object' ? options : {};
+    const fgColor = normalizeHexColor(opts.fgColor, '#111827');
+    if (!opts.useGradient) return fgColor;
 
-    if (options.gradientType === 'radial') {
+    const gradientColor = normalizeHexColor(opts.gradientColor, fgColor);
+    if (opts.gradientType === 'radial') {
         const gradient = ctx.createRadialGradient(size * 0.5, size * 0.5, size * 0.1, size * 0.5, size * 0.5, size * 0.65);
-        gradient.addColorStop(0, options.gradientColor);
-        gradient.addColorStop(1, options.fgColor);
+        gradient.addColorStop(0, gradientColor);
+        gradient.addColorStop(1, fgColor);
         return gradient;
     }
 
     const gradient = ctx.createLinearGradient(0, 0, size, size);
-    gradient.addColorStop(0, options.gradientColor);
-    gradient.addColorStop(1, options.fgColor);
+    gradient.addColorStop(0, gradientColor);
+    gradient.addColorStop(1, fgColor);
     return gradient;
 }
 
