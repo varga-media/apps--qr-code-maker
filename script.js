@@ -180,7 +180,18 @@ const EMAIL_ADDRESS_RE = /^[^\s@,;?#<>]+@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?
 
 function isValidIpv6Literal(host) {
     if (typeof host !== 'string' || !host || host.includes(':::')) return false;
-    const doubleColon = host.split('::');
+    let normalizedHost = host;
+    if (host.includes('.')) {
+        const lastColon = host.lastIndexOf(':');
+        if (lastColon < 0) return false;
+        const octets = host.slice(lastColon + 1).split('.');
+        if (octets.length !== 4 || !octets.every(octet => /^(?:0|[1-9]\d{0,2})$/.test(octet) && Number(octet) <= 255)) {
+            return false;
+        }
+        const value = octets.reduce((result, octet) => (result << 8) | Number(octet), 0);
+        normalizedHost = `${host.slice(0, lastColon + 1)}${(value >>> 16).toString(16)}:${(value & 0xffff).toString(16)}`;
+    }
+    const doubleColon = normalizedHost.split('::');
     if (doubleColon.length > 2) return false;
     const parts = doubleColon.flatMap(section => (section ? section.split(':') : []));
     const hasCompression = doubleColon.length === 2;
