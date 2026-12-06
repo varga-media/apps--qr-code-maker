@@ -842,7 +842,7 @@ function getVCardInput() {
     const email = escapeVCardField(rawEmail);
     const url = typeof vcardUrl.value === 'string' ? vcardUrl.value.trim() : '';
     const fullName = [first, last].filter(Boolean).join(' ');
-    if (!fullName && !phone && !email) {
+    if (!fullName && !org && !phone && !email) {
         return { payload: null, hint: 'Gib mindestens Name, Telefon oder E-Mail ein.' };
     }
     if (url && (CONTROL_CHAR_RE.test(url) || /[\\ ]/.test(url) || !isValidHttpUrl(url))) {
