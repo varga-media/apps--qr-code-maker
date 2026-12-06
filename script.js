@@ -1038,22 +1038,23 @@ function isFinderZone(row, col, moduleCount) {
 }
 
 function drawModule(ctx, x, y, cellSize, options) {
-    const size = cellSize * options.moduleScale;
+    const opts = options && typeof options === 'object' ? options : {};
+    const size = cellSize * clampFiniteNumber(opts.moduleScale, 0.5, 1, 0.92);
     const offset = (cellSize - size) / 2;
     const px = x + offset;
     const py = y + offset;
 
-    if (options.qrStyle === 'dots') {
+    if (opts.qrStyle === 'dots') {
         fillCircle(ctx, px + size / 2, py + size / 2, size / 2);
         return;
     }
 
-    if (options.qrStyle === 'rounded') {
+    if (opts.qrStyle === 'rounded') {
         fillRoundedRect(ctx, px, py, size, size, size * 0.28);
         return;
     }
 
-    if (options.qrStyle === 'classy') {
+    if (opts.qrStyle === 'classy') {
         fillRoundedRect(ctx, px, py, size, size, size * 0.48);
         return;
     }
