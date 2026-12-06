@@ -1969,7 +1969,11 @@ function restoreSnapshot(snap) {
     stopLogoLoad();
     logoInput.value = '';
     activateTab(document.querySelector(`.tab[data-tab="${snap.tab}"]`));
-    snap.fields.forEach((f, i) => { f.value = snap.values[i]; });
+    snap.fields.forEach((f, i) => {
+        if (f && typeof f === 'object' && i < snap.values.length && snap.values[i] !== undefined) {
+            f.value = snap.values[i];
+        }
+    });
     [wifiHidden.checked, logoEnabled.checked, useBadge.checked] = snap.checks;
     uploadedLogo = snap.logo;
     logoName.textContent = snap.logoLabel;
