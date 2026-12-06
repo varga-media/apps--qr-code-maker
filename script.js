@@ -1093,7 +1093,7 @@ function drawFinderPatterns(ctx, moduleCount, cellSize, offset, fillStyle, optio
 }
 
 function drawCenterDecoration(ctx, size, options, decoration) {
-    if (!decoration) return;
+    if (!decoration || typeof decoration !== 'object' || !decoration.matte || typeof decoration.matte !== 'object') return;
     const opts = options && typeof options === 'object' ? options : {};
     const { x, y, w, h, radius, matte } = decoration;
     paintLightArea(ctx, matte.x, matte.y, matte.w, matte.h, radius, opts);
