@@ -953,6 +953,7 @@ function paintLightArea(ctx, x, y, width, height, radius, options) {
 function getCenterDecoration(size, options) {
     if (!options || typeof options !== 'object') return null;
     const { logo, useBadge, logoSize } = options;
+    if (!Number.isFinite(size) || size <= 0 || !Number.isFinite(logoSize) || logoSize <= 0) return null;
     const validLogo = hasValidLogoDimensions(logo) ? logo : null;
     if (!validLogo && !useBadge) return null;
     const target = size * logoSize;
