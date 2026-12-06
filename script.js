@@ -229,7 +229,7 @@ function isValidHttpUrl(value) {
         }
     }
     if (match[2] !== undefined) {
-        if (!/^\d{1,5}$/.test(match[2])) return false;
+        if (!/^[1-9]\d{0,4}$/.test(match[2])) return false;
         const port = Number(match[2]);
         if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
     }
