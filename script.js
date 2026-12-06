@@ -177,7 +177,7 @@ const WIFI_SECURITY_MODES = new Set(['WPA', 'WEP', 'nopass']);
 const WPA_PASSPHRASE_MIN_BYTES = 8;
 const WPA_PASSPHRASE_BYTE_LIMIT = 63;
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
-const EMAIL_ADDRESS_RE = /^[^\s@,;?#<>]+@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+const EMAIL_ADDRESS_RE = /^[^\s@,;?#<>.]+(?:\.[^\s@,;?#<>.]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
 
 function isValidIpv6Literal(host) {
     if (typeof host !== 'string' || !host || host.includes(':::')) return false;
