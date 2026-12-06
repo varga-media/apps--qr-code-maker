@@ -726,6 +726,10 @@ function getWifiInput() {
         qrTextEncoder.encode(rawPassword).length > WPA_PASSPHRASE_BYTE_LIMIT)) {
         return { payload: null, hint: `Das WPA/WPA2-Passwort darf maximal ${WPA_PASSPHRASE_BYTE_LIMIT} UTF-8-Bytes lang sein.` };
     }
+    if (security === 'WEP' && !(/^[\x20-\x7e]{5}(?:[\x20-\x7e]{8})?$/.test(rawPassword)
+        || /^(?:[0-9a-f]{10}|[0-9a-f]{26})$/i.test(rawPassword))) {
+        return { payload: null, hint: 'Der WEP-Schluessel muss 5 oder 13 ASCII-Zeichen oder 10 bzw. 26 Hex-Zeichen enthalten.' };
+    }
     if (security === 'WEP' && qrTextEncoder.encode(rawPassword).length > 64) {
         return { payload: null, hint: 'Der WEP-Schluessel darf maximal 64 UTF-8-Bytes lang sein.' };
     }
