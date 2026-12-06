@@ -23,6 +23,16 @@ test('IPv6 literals with a valid IPv4 tail are accepted, malformed tails are rej
     assert.equal(sandbox.isValidIpv6Literal('::ffff:192.0.2'), false);
 });
 
+test('IPv6 compression must omit at least one group', () => {
+    assert.equal(sandbox.isValidIpv6Literal('1:2:3:4:5:6:7::'), false);
+    assert.equal(sandbox.isValidHttpUrl('https://[1:2:3:4:5:6:7::]/'), false);
+    sandbox.vcardUrl.value = 'https://[1:2:3:4:5:6:7::]/';
+    assert.equal(sandbox.getVCardInput().payload, null);
+    sandbox.vcardUrl.value = 'https://[::ffff:192.0.2.1]/';
+    assert.equal(sandbox.isValidIpv6Literal('1:2:3:4:5::8'), true);
+    assert.equal(sandbox.isValidHttpUrl('https://[1:2:3:4:5::8]/'), true);
+});
+
 test('IPv4-tail IPv6 URL remains valid alongside ordinary IPv6 and DNS URLs', () => {
     assert.equal(sandbox.isValidHttpUrl('https://[::ffff:192.0.2.1]:8443/path'), true);
     assert.equal(sandbox.isValidHttpUrl('https://[2001:db8::1]:8443/path'), true);

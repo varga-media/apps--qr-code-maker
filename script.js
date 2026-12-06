@@ -196,7 +196,7 @@ function isValidIpv6Literal(host) {
     if (doubleColon.length > 2) return false;
     const parts = doubleColon.flatMap(section => (section ? section.split(':') : []));
     const hasCompression = doubleColon.length === 2;
-    if (hasCompression ? parts.length > 7 : parts.length !== 8) return false;
+    if (hasCompression ? parts.length >= 7 : parts.length !== 8) return false;
     return parts.every(group => /^[0-9a-f]{1,4}$/i.test(group));
 }
 
