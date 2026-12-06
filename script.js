@@ -1766,14 +1766,15 @@ function updateTypeSuggestion() {
 function applyTypeSuggestion() {
     if (!suggestionTarget) return;
     const { target, value } = suggestionTarget;
+    const rawValue = typeof value === 'string' ? value : '';
     if (target === 'phone') {
-        phoneNumber.value = value.replace(/^tel:/i, '');
+        phoneNumber.value = rawValue.replace(/^tel:/i, '');
     } else if (target === 'email') {
-        emailTo.value = value.replace(/^mailto:/i, '');
+        emailTo.value = rawValue.replace(/^mailto:/i, '');
         emailSubject.value = '';
         emailBody.value = '';
     } else {
-        customPayload.value = value;
+        customPayload.value = rawValue;
     }
     qrText.value = '';
     updateCharacterCount();
