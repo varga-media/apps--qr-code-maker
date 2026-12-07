@@ -12,8 +12,11 @@ assert.notEqual(end, -1);
 const sandbox = vm.createContext({ URL });
 vm.runInContext(source.slice(start, end), sandbox);
 
-test('isValidHttpUrl rejects ports with leading zeroes while accepting canonical valid ports', () => {
-    assert.equal(sandbox.isValidHttpUrl('https://example.com:00080'), false);
+test('isValidHttpUrl accepts browser-valid ports with leading zeroes and rejects invalid ranges', () => {
+    assert.equal(sandbox.isValidHttpUrl('https://example.com:00080/path'), true);
+    assert.equal(sandbox.isValidHttpUrl('https://example.com:000443'), true);
     assert.equal(sandbox.isValidHttpUrl('https://example.com:80'), true);
     assert.equal(sandbox.isValidHttpUrl('https://example.com'), true);
+    assert.equal(sandbox.isValidHttpUrl('https://example.com:00000'), false);
+    assert.equal(sandbox.isValidHttpUrl('https://example.com:65536'), false);
 });

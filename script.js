@@ -205,7 +205,7 @@ function isValidHttpUrl(value) {
         return false;
     }
     if (/%(?![0-9a-f]{2})/i.test(value)) return false;
-    const match = /^https?:\/\/(\[[^\]]+\]|[^\s\\/?#@:[\]]+)(?::(\d{1,5}))?(?:[/?#][^\s\\]*)?$/i.exec(value);
+    const match = /^https?:\/\/(\[[^\]]+\]|[^\s\\/?#@:[\]]+)(?::(\d+))?(?:[/?#][^\s\\]*)?$/i.exec(value);
     if (!match) return false;
     let host = match[1];
     if (host.startsWith('[')) {
@@ -240,7 +240,7 @@ function isValidHttpUrl(value) {
         }
     }
     if (match[2] !== undefined) {
-        if (!/^[1-9]\d{0,4}$/.test(match[2])) return false;
+        if (!/^\d+$/.test(match[2])) return false;
         const port = Number(match[2]);
         if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
     }
