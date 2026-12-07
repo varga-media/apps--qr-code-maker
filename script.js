@@ -1041,6 +1041,7 @@ function isFinderZone(row, col, moduleCount) {
 }
 
 function drawModule(ctx, x, y, cellSize, options) {
+    if (!Number.isFinite(cellSize) || cellSize <= 0) return;
     const opts = options && typeof options === 'object' ? options : {};
     const size = cellSize * clampFiniteNumber(opts.moduleScale, 0.5, 1, 0.92);
     const offset = (cellSize - size) / 2;
