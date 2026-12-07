@@ -2256,7 +2256,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 
-logoInput.addEventListener('change', event => changeLogo(event.target.files[0]));
+logoInput.addEventListener('change', event => changeLogo(event?.target?.files?.[0]));
 
 // Generate timestamp string for download filenames: YYYYMMDD-HHMMSS
 function getTimestampSuffix() {
