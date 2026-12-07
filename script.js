@@ -982,7 +982,7 @@ function fillCircle(ctx, x, y, radius) {
 function getModuleFill(ctx, size, options) {
     const opts = options && typeof options === 'object' ? options : {};
     const fgColor = normalizeHexColor(opts.fgColor, '#111827');
-    if (!opts.useGradient) return fgColor;
+    if (!opts.useGradient || !Number.isFinite(size) || size <= 0) return fgColor;
 
     const gradientColor = normalizeHexColor(opts.gradientColor, fgColor);
     if (opts.gradientType === 'radial') {
