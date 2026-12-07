@@ -967,6 +967,7 @@ function roundedRectPath(ctx, x, y, width, height, radius) {
 }
 
 function fillRoundedRect(ctx, x, y, width, height, radius) {
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
     roundedRectPath(ctx, x, y, width, height, radius);
     ctx.fill();
 }
