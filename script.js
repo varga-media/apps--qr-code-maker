@@ -1067,6 +1067,7 @@ function drawModule(ctx, x, y, cellSize, options) {
 }
 
 function drawFinderShape(ctx, x, y, size, style, fillStyle, options) {
+    if (!Number.isFinite(size) || size <= 0) return;
     ctx.save();
     ctx.fillStyle = fillStyle;
 
