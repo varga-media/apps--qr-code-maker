@@ -972,6 +972,7 @@ function fillRoundedRect(ctx, x, y, width, height, radius) {
 }
 
 function fillCircle(ctx, x, y, radius) {
+    if (!Number.isFinite(radius) || radius <= 0) return;
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
     ctx.fill();
