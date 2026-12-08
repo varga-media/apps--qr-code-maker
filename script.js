@@ -1033,6 +1033,11 @@ function cellIntersectsRect(x, y, cellSize, rect) {
 }
 
 function isFinderZone(row, col, moduleCount) {
+    if (!Number.isInteger(moduleCount) || moduleCount < 21
+        || !Number.isInteger(row) || !Number.isInteger(col)
+        || row < 0 || row >= moduleCount || col < 0 || col >= moduleCount) {
+        return false;
+    }
     const inTop = row < 7;
     const inBottom = row >= moduleCount - 7;
     const inLeft = col < 7;
