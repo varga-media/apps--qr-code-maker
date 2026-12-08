@@ -1027,8 +1027,15 @@ function getCenterDecoration(size, options) {
 }
 
 function cellIntersectsRect(x, y, cellSize, rect) {
-    return Boolean(rect)
-        && x + cellSize > rect.x && x < rect.x + rect.w
+    if (!rect || typeof rect !== 'object'
+        || !Number.isFinite(x) || !Number.isFinite(y)
+        || !Number.isFinite(cellSize) || cellSize <= 0
+        || !Number.isFinite(rect.x) || !Number.isFinite(rect.y)
+        || !Number.isFinite(rect.w) || !Number.isFinite(rect.h)
+        || rect.w <= 0 || rect.h <= 0) {
+        return false;
+    }
+    return x + cellSize > rect.x && x < rect.x + rect.w
         && y + cellSize > rect.y && y < rect.y + rect.h;
 }
 
