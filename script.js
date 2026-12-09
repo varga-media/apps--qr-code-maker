@@ -1652,6 +1652,7 @@ function invalidatePreview() {
 }
 
 function renderGhostPreview() {
+    if (!qrcodeDiv) return;
     try {
         const options = getRenderOptions();
         const { qr } = prepareQrSymbol(GHOST_PAYLOAD, 'M');
