@@ -1082,6 +1082,7 @@ function drawModule(ctx, x, y, cellSize, options) {
         return;
     }
 
+    if (!ctx || typeof ctx.fillRect !== 'function') return;
     ctx.fillRect(px, py, size, size);
 }
 
