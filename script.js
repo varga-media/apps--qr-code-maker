@@ -1871,7 +1871,8 @@ function updateBrandingSummary() {
 }
 
 function updateEccNote() {
-    eccNote.hidden = !(eccLevel.value === 'auto' && logoEnabled.checked && uploadedLogo);
+    if (!eccNote) return;
+    eccNote.hidden = !(eccLevel?.value === 'auto' && logoEnabled?.checked && uploadedLogo);
 }
 
 // --- Type Auto-Detection (paste into link field) ---
