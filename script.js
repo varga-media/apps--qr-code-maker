@@ -2051,6 +2051,7 @@ function saveHistory(items) {
 }
 
 function renderHistory() {
+    if (!historyList) return;
     const items = getHistory();
     historyList.innerHTML = '';
     if (!items.length) {
