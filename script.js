@@ -624,8 +624,8 @@ async function changeLogo(file) {
 // --- Content Type Selection (chips + more menu) ---
 
 function closeMoreMenu() {
-    moreTypesMenu.hidden = true;
-    moreTypesBtn.setAttribute('aria-expanded', 'false');
+    if (moreTypesMenu) moreTypesMenu.hidden = true;
+    if (moreTypesBtn) moreTypesBtn.setAttribute('aria-expanded', 'false');
 }
 
 function updateMoreChip() {
