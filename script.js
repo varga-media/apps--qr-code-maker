@@ -1855,10 +1855,10 @@ function initColorSwatches() {
 // --- Branding Summary + ECC Note ---
 
 function updateLogoState() {
-    const enabled = logoEnabled.checked;
-    logoOptions.hidden = !enabled;
-    logoInput.disabled = !enabled;
-    logoSize.disabled = !enabled;
+    const enabled = Boolean(logoEnabled?.checked);
+    if (logoOptions) logoOptions.hidden = !enabled;
+    if (logoInput) logoInput.disabled = !enabled;
+    if (logoSize) logoSize.disabled = !enabled;
     updateBrandingSummary();
     updateEccNote();
 }
