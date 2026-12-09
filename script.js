@@ -1244,6 +1244,7 @@ function svgModule(x, y, cellSize, options, fill) {
 }
 
 function svgFinder(x, y, size, options, fill, light) {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(size) || size <= 0) return '';
     const opts = options && typeof options === 'object' ? options : {};
     if (opts.finderStyle === 'circle') {
         return [
