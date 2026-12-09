@@ -1864,9 +1864,10 @@ function updateLogoState() {
 }
 
 function updateBrandingSummary() {
+    if (!brandingSummary) return;
     const parts = [];
-    if (logoEnabled.checked && uploadedLogo) parts.push('Logo aktiv');
-    else if (useBadge.checked) parts.push(`Badge "${(typeof badgeText.value === 'string' ? badgeText.value : '').trim().toUpperCase() || 'QR'}"`);
+    if (logoEnabled?.checked && uploadedLogo) parts.push('Logo aktiv');
+    else if (useBadge?.checked) parts.push(`Badge "${(typeof badgeText?.value === 'string' ? badgeText.value : '').trim().toUpperCase() || 'QR'}"`);
     brandingSummary.textContent = parts.length ? parts.join(' / ') : 'Aus';
 }
 
