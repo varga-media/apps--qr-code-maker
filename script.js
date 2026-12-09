@@ -1001,6 +1001,7 @@ function getModuleFill(ctx, size, options) {
 }
 
 function paintLightArea(ctx, x, y, width, height, radius, options) {
+    if (!ctx || typeof ctx.save !== 'function' || typeof ctx.restore !== 'function') return;
     const opts = options && typeof options === 'object' ? options : {};
     ctx.save();
     ctx.fillStyle = opts.transparentBackground ? '#ffffff' : normalizeHexColor(opts.bgColor, '#ffffff');
