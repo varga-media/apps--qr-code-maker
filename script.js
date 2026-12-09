@@ -2143,6 +2143,7 @@ function restoreSnapshot(snap) {
 }
 
 function showUndoToast() {
+    if (!undoToast) return;
     undoToast.hidden = false;
     window.clearTimeout(undoTimer);
     undoTimer = window.setTimeout(() => {
