@@ -1642,8 +1642,8 @@ function runScanCheck(byteLength, options, ecc, moduleCount) {
 // --- Live Rendering ---
 
 function setExportEnabled(enabled) {
-    downloadBtn.disabled = !enabled;
-    shareBtn.disabled = !enabled || sharePending;
+    if (downloadBtn) downloadBtn.disabled = !enabled;
+    if (shareBtn) shareBtn.disabled = !enabled || sharePending;
 }
 
 function invalidatePreview() {
