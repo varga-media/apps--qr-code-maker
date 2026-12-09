@@ -144,9 +144,12 @@ let suppressPersist = false;
 // --- Error and Status Display ---
 
 function showError(message) {
+    if (!errorMessage) return;
     errorMessage.textContent = message;
     errorMessage.hidden = false;
-    errorMessage.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    if (typeof errorMessage.scrollIntoView === 'function') {
+        errorMessage.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
 }
 
 function clearError() {
