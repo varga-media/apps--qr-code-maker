@@ -952,6 +952,7 @@ function getRenderOptions() {
 }
 
 function roundedRectPath(ctx, x, y, width, height, radius) {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
     const r = Number.isFinite(radius) ? Math.max(0, Math.min(radius, width / 2, height / 2)) : 0;
     ctx.beginPath();
     ctx.moveTo(x + r, y);
