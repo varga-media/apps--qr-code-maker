@@ -159,9 +159,9 @@ function clearError() {
 }
 
 function setStatus(state, title, detail) {
-    statusCard.dataset.state = state;
-    statusText.textContent = title;
-    statusSubtext.textContent = detail;
+    if (statusCard && statusCard.dataset) statusCard.dataset.state = state;
+    if (statusText) statusText.textContent = title;
+    if (statusSubtext) statusSubtext.textContent = detail;
 }
 
 // --- Input Sanitization ---
