@@ -153,6 +153,7 @@ function showError(message) {
 }
 
 function clearError() {
+    if (!errorMessage) return;
     errorMessage.textContent = '';
     errorMessage.hidden = true;
 }
