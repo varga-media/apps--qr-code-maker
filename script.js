@@ -1232,7 +1232,10 @@ function svgRect(x, y, width, height, radius, fill) {
 
 function svgCircle(cx, cy, radius, fill) {
     if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(radius) || radius <= 0) return '';
-    return `<circle cx="${trimNumber(cx)}" cy="${trimNumber(cy)}" r="${trimNumber(radius)}" fill="${fill}"/>`;
+    const safeFill = typeof fill === 'string'
+        ? fill.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;')
+        : '';
+    return `<circle cx="${trimNumber(cx)}" cy="${trimNumber(cy)}" r="${trimNumber(radius)}" fill="${safeFill}"/>`;
 }
 
 function svgModule(x, y, cellSize, options, fill) {
