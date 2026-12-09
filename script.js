@@ -1119,7 +1119,7 @@ function drawCenterDecoration(ctx, size, options, decoration) {
     if (!decoration || typeof decoration !== 'object' || !decoration.matte || typeof decoration.matte !== 'object') return;
     const opts = options && typeof options === 'object' ? options : {};
     const { x, y, w, h, radius, matte } = decoration;
-    if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return;
+    if (!Number.isFinite(size) || size <= 0 || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return;
     paintLightArea(ctx, matte.x, matte.y, matte.w, matte.h, radius, opts);
     if (hasValidLogoDimensions(opts.logo)) {
         ctx.drawImage(opts.logo, x, y, w, h);
