@@ -1793,8 +1793,12 @@ function initStylePresets() {
     customBtn.append(thumb, label);
     customBtn.addEventListener('click', () => {
         const advanced = document.getElementById('advancedDetails');
-        advanced.open = true;
-        advanced.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        if (advanced) {
+            advanced.open = true;
+            if (typeof advanced.scrollIntoView === 'function') {
+                advanced.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+        }
         markPreset('custom');
     });
     stylePresetsDiv.appendChild(customBtn);
