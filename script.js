@@ -506,13 +506,22 @@ function readLogoFile(file, method, signal) {
     signal?.throwIfAborted?.();
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
+        if (typeof method !== 'string' || typeof reader[method] !== 'function') {
+            reject(new Error('Fehler beim Lesen der Datei.'));
+            return;
+        }
         const abort = () => reader.abort();
         signal?.addEventListener?.('abort', abort, { once: true });
         reader.onload = () => resolve(reader.result);
         reader.onerror = () => reject(new Error('Fehler beim Lesen der Datei.'));
         reader.onabort = () => reject(signal?.reason);
         reader.onloadend = () => signal?.removeEventListener?.('abort', abort);
-        reader[method](file);
+        try {
+            reader[method](file);
+        } catch {
+            signal?.removeEventListener?.('abort', abort);
+            reject(new Error('Fehler beim Lesen der Datei.'));
+        }
     });
 }
 
