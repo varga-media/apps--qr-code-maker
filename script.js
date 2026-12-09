@@ -1124,16 +1124,18 @@ function drawFinderPatterns(ctx, moduleCount, cellSize, offset, fillStyle, optio
 }
 
 function drawCenterDecoration(ctx, size, options, decoration) {
-    if (!decoration || typeof decoration !== 'object' || !decoration.matte || typeof decoration.matte !== 'object') return;
+    if (!ctx || typeof ctx !== 'object' || !decoration || typeof decoration !== 'object' || !decoration.matte || typeof decoration.matte !== 'object') return;
     const opts = options && typeof options === 'object' ? options : {};
     const { x, y, w, h, radius, matte } = decoration;
     if (!Number.isFinite(size) || size <= 0 || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return;
     paintLightArea(ctx, matte.x, matte.y, matte.w, matte.h, radius, opts);
     if (hasValidLogoDimensions(opts.logo)) {
+        if (typeof ctx.drawImage !== 'function') return;
         ctx.drawImage(opts.logo, x, y, w, h);
         return;
     }
 
+    if (typeof ctx.save !== 'function' || typeof ctx.fillText !== 'function' || typeof ctx.restore !== 'function') return;
     ctx.save();
     ctx.fillStyle = getModuleFill(ctx, size, opts);
     fillRoundedRect(ctx, x, y, w, h, radius);
