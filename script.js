@@ -503,15 +503,15 @@ function stopLogoLoad() {
 }
 
 function readLogoFile(file, method, signal) {
-    signal.throwIfAborted();
+    signal?.throwIfAborted?.();
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
         const abort = () => reader.abort();
-        signal.addEventListener('abort', abort, { once: true });
+        signal?.addEventListener?.('abort', abort, { once: true });
         reader.onload = () => resolve(reader.result);
         reader.onerror = () => reject(new Error('Fehler beim Lesen der Datei.'));
-        reader.onabort = () => reject(signal.reason);
-        reader.onloadend = () => signal.removeEventListener('abort', abort);
+        reader.onabort = () => reject(signal?.reason);
+        reader.onloadend = () => signal?.removeEventListener?.('abort', abort);
         reader[method](file);
     });
 }
