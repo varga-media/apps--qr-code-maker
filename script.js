@@ -1216,7 +1216,7 @@ function svgRect(x, y, width, height, radius, fill) {
 }
 
 function svgCircle(cx, cy, radius, fill) {
-    if (!Number.isFinite(radius) || radius <= 0) return '';
+    if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(radius) || radius <= 0) return '';
     return `<circle cx="${trimNumber(cx)}" cy="${trimNumber(cy)}" r="${trimNumber(radius)}" fill="${fill}"/>`;
 }
 
