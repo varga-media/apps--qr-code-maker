@@ -1224,7 +1224,10 @@ function svgRect(x, y, width, height, radius, fill) {
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return '';
     const r = Number.isFinite(radius) ? Math.max(0, Math.min(radius, width / 2, height / 2)) : 0;
     const rx = r ? ` rx="${trimNumber(r)}" ry="${trimNumber(r)}"` : '';
-    return `<rect x="${trimNumber(x)}" y="${trimNumber(y)}" width="${trimNumber(width)}" height="${trimNumber(height)}"${rx} fill="${fill}"/>`;
+    const safeFill = typeof fill === 'string'
+        ? fill.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;')
+        : '';
+    return `<rect x="${trimNumber(x)}" y="${trimNumber(y)}" width="${trimNumber(width)}" height="${trimNumber(height)}"${rx} fill="${safeFill}"/>`;
 }
 
 function svgCircle(cx, cy, radius, fill) {
