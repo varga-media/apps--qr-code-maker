@@ -1087,7 +1087,8 @@ function drawModule(ctx, x, y, cellSize, options) {
 }
 
 function drawFinderShape(ctx, x, y, size, style, fillStyle, options) {
-    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(size) || size <= 0) return;
+    if (!ctx || typeof ctx.save !== 'function' || typeof ctx.restore !== 'function'
+        || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(size) || size <= 0) return;
     ctx.save();
     ctx.fillStyle = fillStyle;
 
