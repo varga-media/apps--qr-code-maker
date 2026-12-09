@@ -1210,7 +1210,7 @@ function trimNumber(value) {
 
 function svgRect(x, y, width, height, radius, fill) {
     if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return '';
-    const r = Math.max(0, Math.min(radius, width / 2, height / 2));
+    const r = Number.isFinite(radius) ? Math.max(0, Math.min(radius, width / 2, height / 2)) : 0;
     const rx = r ? ` rx="${trimNumber(r)}" ry="${trimNumber(r)}"` : '';
     return `<rect x="${trimNumber(x)}" y="${trimNumber(y)}" width="${trimNumber(width)}" height="${trimNumber(height)}"${rx} fill="${fill}"/>`;
 }
