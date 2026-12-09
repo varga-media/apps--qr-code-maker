@@ -1101,6 +1101,11 @@ function drawFinderShape(ctx, x, y, size, style, fillStyle, options) {
 }
 
 function drawFinderPatterns(ctx, moduleCount, cellSize, offset, fillStyle, options) {
+    if (!Number.isInteger(moduleCount) || moduleCount < 21
+        || !Number.isFinite(cellSize) || cellSize <= 0
+        || !Number.isFinite(offset)) {
+        return;
+    }
     const opts = options && typeof options === 'object' ? options : {};
     const finderSize = cellSize * 7;
     const last = offset + (moduleCount - 7) * cellSize;
