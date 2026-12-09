@@ -150,3 +150,30 @@ def test_deploy_rejects_false_positive_container_names_and_unhealthy_states(tmp_
     )
     assert result.returncode == 1
     assert "Containers failed to start" in result.stderr
+
+
+def test_deploy_falls_back_to_homebrew_paths_and_fails_loud_without_docker(tmp_path):
+    if any(os.access(os.path.join(d, "docker"), os.X_OK) for d in ("/opt/homebrew/bin", "/usr/local/bin")):
+        pytest.skip("docker binary present in a fallback PATH directory on this host")
+    # Minimal caller PATH without docker: bash itself plus the only external tool deploy.sh
+    # needs before its docker check.
+    tool_dir = tmp_path / "bin"
+    tool_dir.mkdir()
+    for tool in ("bash", "dirname"):
+        (tool_dir / tool).symlink_to(shutil.which(tool))
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    shutil.copy2(DEPLOY, app_dir / "deploy.sh")
+    (app_dir / "docker-compose.yml").write_text("services:\n  qr:\n    image: ok\n", encoding="utf-8")
+
+    empty_env = tmp_path / "empty-env.sh"
+    empty_env.write_text("", encoding="utf-8")
+    trace = tmp_path / "docker.log"
+    result, calls = _run_deploy_script(
+        str(app_dir / "deploy.sh"), tmp_path, empty_env, trace, extra_env={"PATH": str(tool_dir)},
+    )
+    assert result.returncode == 127, result.stderr
+    assert "docker not found in PATH" in result.stderr
+    assert "/opt/homebrew/bin" in result.stderr and "/usr/local/bin" in result.stderr
+    assert "QR Code Maker Deploy" not in result.stdout
+    assert calls == []

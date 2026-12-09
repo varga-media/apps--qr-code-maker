@@ -127,18 +127,20 @@ test('isValidHttpUrl rejects dot-only, double-dot, and leading-hyphen hostnames'
     }
 });
 
-test('isValidHttpUrl rejects malformed IPv6 brackets, leading-zero ports, and control characters', () => {
+test('isValidHttpUrl rejects malformed IPv6 brackets and control characters', () => {
     const sandbox = loadSanitizers();
     for (const bad of [
         'https://[:::]',
         'https://[1:2:3:4:5:6:7:8:9]',
         'https://[1::2::3]',
-        'https://example.com:00080',
         'https://example.com/\u0000evil',
         'https://example.com/\x1b[31m',
     ]) {
         assert.equal(sandbox.isValidHttpUrl(bad), false, JSON.stringify(bad));
     }
+    // Leading-zero ports are browser-valid (WHATWG URL normalizes :00080 to :80); see
+    // qr-url-leading-zero-port*.test.cjs for the canonical rule.
+    assert.equal(sandbox.isValidHttpUrl('https://example.com:00080'), true);
 });
 
 test('wellFormedText, escapeWifiField, and normalizePaypalHandle handle non-string inputs without throwing', () => {

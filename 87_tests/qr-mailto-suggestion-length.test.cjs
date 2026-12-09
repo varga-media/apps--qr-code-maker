@@ -87,7 +87,9 @@ test('overlong mailto (>254 chars) routes to custom tab so applyTypeSuggestion p
 
 test('254-char mailto address still routes to email tab and round-trips through getEmailInput (happy path)', () => {
     const ctx = loadSuggestionContext();
-    const maxAddr = `${'a'.repeat(242)}@example.com`; // 254 chars (exact limit in getEmailInput)
+    // 254 chars (exact total limit in getEmailInput) with a 64-char local part (RFC 5321 limit)
+    // and a domain built from labels of at most 63 characters.
+    const maxAddr = `${'a'.repeat(64)}@${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(57)}.com`;
     assert.equal(maxAddr.length, 254);
 
     ctx.qrText.value = `mailto:${maxAddr}`;

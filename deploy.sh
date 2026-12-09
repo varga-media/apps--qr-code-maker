@@ -38,6 +38,16 @@ if [[ -L "$SCRIPT_DIR/docker-compose.yml" || ! -f "$SCRIPT_DIR/docker-compose.ym
     exit 1
 fi
 
+# launchd/cron shells on macOS often lack the Homebrew/Docker Desktop paths.
+# Only extend PATH (appended, caller entries keep precedence) when docker is missing.
+if ! command -v docker >/dev/null 2>&1; then
+    export PATH="${PATH:+$PATH:}/opt/homebrew/bin:/usr/local/bin"
+fi
+if ! command -v docker >/dev/null 2>&1; then
+    echo "ERROR: docker not found in PATH (also checked /opt/homebrew/bin and /usr/local/bin)" >&2
+    exit 127
+fi
+
 echo "=== QR Code Maker Deploy ==="
 echo "Environment: prod"
 

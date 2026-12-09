@@ -110,14 +110,14 @@ test('structured payloads escape separators and normalize malformed Unicode', ()
     const field = value => ({ value });
     const sandbox = vm.createContext({
         qrTextEncoder: new TextEncoder(),
-        wifiSsid: field('Cafe, West; "Gast"'), wifiPassword: field('a:b\\c'),
+        wifiSsid: field('Cafe, West; "Gast"'), wifiPassword: field('a:b\\c1234'),
         wifiHidden: { checked: false }, wifiSecurity: field('WPA'),
         vcardFirst: field('Ada'), vcardLast: field(''), vcardOrg: field('Lab\r\nNorth\rEast\nWest, Inc.;'),
         vcardPhone: field(''), vcardEmail: field(''), vcardUrl: field(''),
         emailTo: field('name@example.com'), emailSubject: field('A & B'), emailBody: field('\ud800x'),
     });
     vm.runInContext(serializers + section('// --- QR Code Input Extraction ---', '// --- QR Code Rendering ---'), sandbox);
-    assert.equal(sandbox.getWifiInput().payload, 'WIFI:T:WPA;S:Cafe\\, West\\; \\"Gast\\";P:a\\:b\\\\c;H:false;;');
+    assert.equal(sandbox.getWifiInput().payload, 'WIFI:T:WPA;S:Cafe\\, West\\; \\"Gast\\";P:a\\:b\\\\c1234;H:false;;');
     assert.equal(sandbox.getVCardInput().payload, [
         'BEGIN:VCARD', 'VERSION:3.0', 'N:;Ada;;;', 'FN:Ada',
         'ORG:Lab\\nNorth\\nEast\\nWest\\, Inc.\\;', 'END:VCARD', '',
@@ -176,11 +176,11 @@ test('a bare mailto suggestion replaces the old email rather than adding its sub
 test('Wi-Fi keeps SSID whitespace and omits the password for open networks', () => {
     const sandbox = vm.createContext({
         qrTextEncoder: new TextEncoder(),
-        wifiSsid: { value: '  Gäste; West  ' }, wifiPassword: { value: 'p:ass' },
+        wifiSsid: { value: '  Gäste; West  ' }, wifiPassword: { value: 'p:assword' },
         wifiHidden: { checked: true }, wifiSecurity: { value: 'WPA' },
     });
     vm.runInContext(serializers + section('function getWifiInput(', 'function getEmailInput('), sandbox);
-    assert.equal(sandbox.getWifiInput().payload, 'WIFI:T:WPA;S:  Gäste\\; West  ;P:p\\:ass;H:true;;');
+    assert.equal(sandbox.getWifiInput().payload, 'WIFI:T:WPA;S:  Gäste\\; West  ;P:p\\:assword;H:true;;');
     sandbox.wifiSecurity.value = 'nopass';
     assert.equal(sandbox.getWifiInput().payload, 'WIFI:T:nopass;S:  Gäste\\; West  ;H:true;;');
     sandbox.wifiSsid.value = '';
@@ -1260,23 +1260,28 @@ test('Wi-Fi blocks control characters in credentials before export', () => {
     assert.equal(app.render().payload, 'WIFI:T:nopass;S:Café\\; West;H:false;;');
 });
 
-test('phone-only vCard populates a non-empty FN and strips NUL and lone surrogates', () => {
+test('phone-only vCard populates a non-empty FN and rejects NUL and lone surrogates', () => {
     const field = value => ({ value });
     const sandbox = vm.createContext({
         vcardFirst: field(''), vcardLast: field(''), vcardOrg: field(''),
-        vcardPhone: field('+43 1 555\u000001\ud800'), vcardEmail: field(''), vcardUrl: field(''),
+        vcardPhone: field('+43 1 55501'), vcardEmail: field(''), vcardUrl: field(''),
     });
     vm.runInContext(serializers + section('function getVCardInput(', 'function getPaypalInput('), sandbox);
-    const { payload } = sandbox.getVCardInput();
-    assert.equal(payload, [
+    assert.equal(sandbox.getVCardInput().payload, [
         'BEGIN:VCARD',
         'VERSION:3.0',
         'N:;;;;',
-        'FN:+43 1 55501\ufffd',
-        'TEL:+43 1 55501\ufffd',
+        'FN:+43 1 55501',
+        'TEL:+43 1 55501',
         'END:VCARD',
         '',
     ].join('\r\n'));
+    for (const bad of ['+43 1 555\u000001', '+43 1 55501\ud800', '+43 1 555\u000001\ud800']) {
+        sandbox.vcardPhone.value = bad;
+        const result = sandbox.getVCardInput();
+        assert.equal(result.payload, null, JSON.stringify(bad));
+        assert.match(result.hint, /Telefonnummer/);
+    }
 });
 
 test('vCard selects required fields and FN after sanitizing text', () => {
