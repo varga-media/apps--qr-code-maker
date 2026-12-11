@@ -85,7 +85,7 @@ function loadChangeLogoContext({ buffer, fileName = 'logo.png' }) {
         },
     });
     vm.runInContext(
-        serializers + section('function validateImageFile(', '// --- Content Type Selection'),
+        serializers + section('function formatByteCount(', '// --- Content Type Selection'),
         sandbox,
     );
     const file = { name: fileName, size: 64, type: 'image/png' };
@@ -185,7 +185,10 @@ test('changeLogo rejects buffers exceeding MAX_FILE_SIZE even when file.size met
     await sandbox.changeLogo(file);
     assert.equal(sandbox.uploadedLogo, null);
     assert.equal(errors.length, 1);
-    assert.match(errors[0], /5MB|zu gross/i);
+    assert.match(errors[0], /Maximum: 5 MiB\.$/);
+    const displayedCount = errors[0].match(/\((.+) Bytes\)/)?.[1];
+    assert.ok(displayedCount, errors[0]);
+    assert.equal(Number(displayedCount.replace(/\D/g, '')), huge.byteLength);
 });
 
 test('changeLogo sanitizes control characters and excessive length in displayed logo filename', async () => {

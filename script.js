@@ -71,7 +71,7 @@ const badgeText = document.getElementById('badgeText');
 const brandingSummary = document.getElementById('brandingSummary');
 
 // Constants
-const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
+const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MiB
 const MAX_IMAGE_DIMENSION = 4096; // px
 const MAX_IMAGE_PIXELS = 8_000_000;
 const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
@@ -316,6 +316,10 @@ function escapeXml(value) {
 
 // --- File Upload Validation ---
 
+function formatByteCount(bytes) {
+    return new Intl.NumberFormat('de-AT', { maximumFractionDigits: 0 }).format(bytes);
+}
+
 function validateImageFile(file) {
     if (!file) {
         return { valid: false, error: 'Keine Datei ausgewaehlt.' };
@@ -324,8 +328,7 @@ function validateImageFile(file) {
         return { valid: false, error: 'Ungueltige oder leere Datei.' };
     }
     if (file.size > MAX_FILE_SIZE) {
-        const sizeMB = (file.size / (1024 * 1024)).toFixed(1);
-        return { valid: false, error: `Datei zu gross (${sizeMB}MB). Maximum: 5MB.` };
+        return { valid: false, error: `Datei zu gross (${formatByteCount(file.size)} Bytes). Maximum: 5 MiB.` };
     }
     if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
         return { valid: false, error: `Ungueltiger Dateityp: ${file.type}. Erlaubt: PNG, JPG, GIF, WebP.` };
@@ -570,8 +573,7 @@ async function changeLogo(file) {
             throw new Error('Ungueltige oder leere Datei.');
         }
         if (buffer.byteLength > MAX_FILE_SIZE) {
-            const sizeMB = (buffer.byteLength / (1024 * 1024)).toFixed(1);
-            throw new Error(`Datei zu gross (${sizeMB}MB). Maximum: 5MB.`);
+            throw new Error(`Datei zu gross (${formatByteCount(buffer.byteLength)} Bytes). Maximum: 5 MiB.`);
         }
         const [headerWidth, headerHeight] = logoDimensions(buffer, file.type);
         validateImageDimensions(headerWidth, headerHeight);
@@ -581,7 +583,7 @@ async function changeLogo(file) {
             throw new Error('Ungueltige oder leere Datei.');
         }
         if (source.length > Math.ceil(MAX_FILE_SIZE * 4 / 3) + 64) {
-            throw new Error('Datei zu gross. Maximum: 5MB.');
+            throw new Error('Datei zu gross. Maximum: 5 MiB.');
         }
         if (source.includes(':') && !/^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(source)) {
             throw new Error('Ungueltiges Bildformat. Erlaubt sind PNG, JPG, GIF und WebP.');
@@ -2328,7 +2330,11 @@ logoInput.addEventListener('change', event => changeLogo(event?.target?.files?.[
 function getTimestampSuffix() {
     const now = new Date();
     const pad = (n) => String(n).padStart(2, '0');
-    const date = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
+    const year = now.getFullYear();
+    const formattedYear = year >= 0 && year <= 9999
+        ? String(year).padStart(4, '0')
+        : `${year < 0 ? '-' : '+'}${String(Math.abs(year)).padStart(6, '0')}`;
+    const date = `${formattedYear}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
     const time = `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
     return `${date}-${time}`;
 }
